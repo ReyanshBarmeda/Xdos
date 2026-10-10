@@ -1,4 +1,4 @@
-# Xdos
+# Xdos Kernal
 
 A from-scratch x86_64 kernel. Hand-written assembly takes the CPU from
 the 32-bit protected mode a Multiboot2 loader hands you, through page
