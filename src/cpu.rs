@@ -167,10 +167,6 @@ pub unsafe fn load_tss(selector: u16) {
     asm!("ltr {0:x}", in(reg) selector, options(nomem, nostack, preserves_flags));
 }
 
-/// Reload CS. In 64-bit mode there is no far jump with an immediate
-/// operand, so the canonical trick is to push the new selector and a
-/// return address, then `retfq` into it.
-#[inline]
 const MSR_STAR: u32 = 0xC000_0081;
 const MSR_LSTAR: u32 = 0xC000_0082;
 const MSR_SFMASK: u32 = 0xC000_0084;
@@ -204,6 +200,9 @@ pub unsafe fn init_syscall_msrs(
     wrmsr(MSR_SFMASK, 1 << 9);
 }
 
+/// Reload CS. In 64-bit mode there is no far jump with an immediate
+/// operand, so the canonical trick is to push the new selector and a
+/// return address, then `retfq` into it.
 #[inline]
 pub unsafe fn set_cs(selector: u16) {
     asm!(

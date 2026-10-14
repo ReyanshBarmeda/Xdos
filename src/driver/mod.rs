@@ -1,6 +1,8 @@
 //! Driver framework — PCI probes register `Driver` implementations.
 
 use crate::pci::PciDevice;
+use crate::serial_println;
+use alloc::boxed::Box;
 use crate::sync::Mutex;
 use alloc::vec::Vec;
 

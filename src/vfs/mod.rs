@@ -2,6 +2,7 @@
 
 mod ramfs;
 
+use crate::serial_println;
 use crate::sync::Mutex;
 use alloc::collections::BTreeMap;
 use alloc::string::String;

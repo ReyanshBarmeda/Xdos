@@ -88,7 +88,7 @@ impl LinkedListAllocator {
             None => false,
         };
         if merge_forward {
-            let mut next_node = current.next.take().unwrap();
+            let next_node = current.next.take().unwrap();
             size += next_node.size;
             current.next = next_node.next.take();
         }

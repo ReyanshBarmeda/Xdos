@@ -1,6 +1,7 @@
 //! PCI config space (port I/O).
 
 use crate::cpu::{inb, outb, io_wait};
+use crate::serial_println;
 
 const CONFIG_ADDRESS: u16 = 0xCF8;
 const CONFIG_DATA: u16 = 0xCFC;
