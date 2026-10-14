@@ -1,6 +1,6 @@
 //! System call dispatch — see `userland/abi/syscall_numbers.json`.
 
-use crate::{ipc, keyboard, scheduler, security, serial, vfs};
+use crate::{ipc, keyboard, print, scheduler, security, serial, serial_println, vfs};
 use core::slice;
 
 pub const SYS_WRITE: u64 = 1;
@@ -163,7 +163,7 @@ fn sys_yield() -> i64 {
 }
 
 fn sys_getpid() -> i64 {
-    scheduler::current_pid().map(i64::from).unwrap_or(-1)
+    scheduler::current_pid().map(|p| p as i64).unwrap_or(-1)
 }
 
 fn sys_exit(code: u64) -> i64 {

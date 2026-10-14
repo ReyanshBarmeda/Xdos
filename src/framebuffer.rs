@@ -1,6 +1,7 @@
 //! Linear framebuffer from Multiboot2 tag 8.
 
 use crate::boot_info;
+use crate::serial_println;
 use crate::sync::Mutex;
 
 pub use crate::boot_info::FramebufferInfo;

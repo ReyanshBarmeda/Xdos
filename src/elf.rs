@@ -47,6 +47,12 @@ struct Elf64Phdr {
     p_align: u64,
 }
 
+impl From<MapError> for ElfError {
+    fn from(e: MapError) -> Self {
+        ElfError::Map(e)
+    }
+}
+
 pub struct LoadedElf {
     pub entry: u64,
 }
@@ -112,7 +118,7 @@ fn load_segment(aspace: &AddressSpace, image: &[u8], ph: &Elf64Phdr) -> Result<(
     aspace.write_bytes(ph.p_vaddr, chunk);
     if ph.p_memsz > ph.p_filesz {
         let zero_len = (ph.p_memsz - ph.p_filesz) as usize;
-        let mut zeros = alloc::vec![0u8; zero_len];
+        let zeros = alloc::vec![0u8; zero_len];
         aspace.write_bytes(ph.p_vaddr + ph.p_filesz, &zeros);
     }
     Ok(())

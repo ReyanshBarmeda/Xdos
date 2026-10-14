@@ -1,5 +1,6 @@
 //! Simple kernel message queue IPC.
 
+use crate::serial_println;
 use crate::sync::Mutex;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;

@@ -1,6 +1,7 @@
 //! PS/2 auxiliary device (mouse) — polled packets.
 
 use crate::cpu::{inb, outb, io_wait};
+use crate::serial_println;
 use crate::sync::Mutex;
 
 const DATA: u16 = 0x60;
@@ -66,7 +67,8 @@ pub fn poll() {
         while inb(STATUS) & 1 != 0 {
             let b = inb(DATA);
             let mut inner = MOUSE.lock();
-            inner.packet[inner.idx] = b;
+            let idx = inner.idx;
+            inner.packet[idx] = b;
             inner.idx += 1;
             if inner.idx == 3 {
                 inner.idx = 0;

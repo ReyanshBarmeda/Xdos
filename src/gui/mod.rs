@@ -1,6 +1,7 @@
 //! Minimal GUI — draws to linear framebuffer when available.
 
 use crate::framebuffer;
+use crate::serial_println;
 use crate::mouse;
 
 pub fn init() {
