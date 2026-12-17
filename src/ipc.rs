@@ -1,5 +1,6 @@
 //! Simple kernel message queue IPC.
 
+use crate::println;
 use crate::sync::Mutex;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -15,7 +16,7 @@ static Q: Mutex<Queue> = Mutex::new(Queue {
 });
 
 pub fn init() {
-    serial_println!("[ ok ] IPC queue ({} slots)", Q.lock().max);
+    println!("[ ok ] IPC queue ({} slots)", Q.lock().max);
 }
 
 pub fn send(data: &[u8]) -> Result<(), i64> {

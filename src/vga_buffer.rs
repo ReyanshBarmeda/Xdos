@@ -10,6 +10,7 @@ use core::fmt;
 const VGA_BUFFER: *mut u8 = 0xb8000 as *mut u8;
 const BUFFER_WIDTH: usize = 80;
 const BUFFER_HEIGHT: usize = 25;
+const BUFFER_SIZE: usize = BUFFER_WIDTH * BUFFER_HEIGHT;
 
 #[repr(u8)]
 #[derive(Clone, Copy)]
@@ -41,6 +42,14 @@ pub struct Writer {
     column: usize,
     row: usize,
     color: u8,
+    /// Software copy of the 80x25 screen (`[byte, attribute]` per cell).
+    ///
+    /// The hardware 0xb8000 aperture can only be trusted as a text buffer
+    /// while the VGA is in text mode. When GRUB hands us a linear
+    /// framebuffer the VGA is in graphics mode, and reads from 0xb8000
+    /// return garbage (0xff), so scrolling and repainting must read from
+    /// this RAM copy instead.
+    cells: [[u8; 2]; BUFFER_SIZE],
 }
 
 impl Writer {
@@ -49,6 +58,7 @@ impl Writer {
             column: 0,
             row: 0,
             color: color_code(Color::LightGray, Color::Black),
+            cells: [[b' ', color_code(Color::LightGray, Color::Black)]; BUFFER_SIZE],
         }
     }
 
@@ -66,7 +76,17 @@ impl Writer {
         self.row = 0;
     }
 
-    fn write_at(&self, row: usize, col: usize, byte: u8, color: u8) {
+    fn write_at(&mut self, row: usize, col: usize, byte: u8, color: u8) {
+        let index = row * BUFFER_WIDTH + col;
+        self.cells[index] = [byte, color];
+        self.write_hw_at(row, col, byte, color);
+        // Mirror the cell into the graphical framebuffer when GRUB gave
+        // us one; no-op in plain VGA text mode.
+        crate::framebuffer::console_cell(col, row, byte, color);
+    }
+
+    /// Write one cell to the hardware VGA text aperture at 0xb8000.
+    fn write_hw_at(&self, row: usize, col: usize, byte: u8, color: u8) {
         let offset = (row * BUFFER_WIDTH + col) * 2;
         unsafe {
             VGA_BUFFER.add(offset).write_volatile(byte);
@@ -118,20 +138,42 @@ impl Writer {
     }
 
     fn scroll(&mut self) {
-        for row in 1..BUFFER_HEIGHT {
-            for col in 0..BUFFER_WIDTH {
-                let offset = (row * BUFFER_WIDTH + col) * 2;
-                let (byte, color) = unsafe {
-                    (
-                        VGA_BUFFER.add(offset).read_volatile(),
-                        VGA_BUFFER.add(offset + 1).read_volatile(),
-                    )
-                };
-                self.write_at(row - 1, col, byte, color);
-            }
+        // Shift the RAM shadow up one row and blank the last row.
+        self.cells.copy_within(BUFFER_WIDTH.., 0);
+        let last = (BUFFER_HEIGHT - 1) * BUFFER_WIDTH;
+        for cell in &mut self.cells[last..] {
+            *cell = [b' ', self.color];
         }
+
+        if crate::framebuffer::info().is_none() {
+            // Plain VGA text mode: the hardware buffer is the display,
+            // so shift it explicitly.
+            for row in 1..BUFFER_HEIGHT {
+                for col in 0..BUFFER_WIDTH {
+                    let offset = (row * BUFFER_WIDTH + col) * 2;
+                    let (byte, color) = unsafe {
+                        (
+                            VGA_BUFFER.add(offset).read_volatile(),
+                            VGA_BUFFER.add(offset + 1).read_volatile(),
+                        )
+                    };
+                    self.write_hw_at(row - 1, col, byte, color);
+                }
+            }
+            for col in 0..BUFFER_WIDTH {
+                self.write_hw_at(BUFFER_HEIGHT - 1, col, b' ', self.color);
+            }
+            return;
+        }
+
+        // Graphics mode: blit the rendered console pixels up one cell row
+        // in one overlapping copy instead of re-rendering all 2000 cells,
+        // then draw the new blank bottom row.
+        crate::framebuffer::scroll_console_up();
+        let row = BUFFER_HEIGHT - 1;
         for col in 0..BUFFER_WIDTH {
-            self.write_at(BUFFER_HEIGHT - 1, col, b' ', self.color);
+            let [byte, color] = self.cells[row * BUFFER_WIDTH + col];
+            crate::framebuffer::console_cell(col, row, byte, color);
         }
     }
 }
@@ -150,6 +192,33 @@ impl fmt::Write for Writer {
 
 pub static WRITER: Mutex<Writer> = Mutex::new(Writer::new());
 
+/// Redraw every cell of the VGA text buffer into the linear framebuffer.
+/// Called once when the framebuffer comes up so text printed earlier in
+/// boot is not lost.
+pub fn repaint() {
+    without_interrupts(|| {
+        let writer = WRITER.lock();
+        for row in 0..BUFFER_HEIGHT {
+            for col in 0..BUFFER_WIDTH {
+                let [byte, color] = writer.cells[row * BUFFER_WIDTH + col];
+                crate::framebuffer::console_cell(col, row, byte, color);
+            }
+        }
+    });
+}
+
+/// Re-render one cell from the RAM shadow into the framebuffer (used by
+/// the GUI to restore text underneath a cursor that moved away).
+pub fn redraw_cell(col: usize, row: usize) {
+    without_interrupts(|| {
+        let writer = WRITER.lock();
+        if col < BUFFER_WIDTH && row < BUFFER_HEIGHT {
+            let [byte, color] = writer.cells[row * BUFFER_WIDTH + col];
+            crate::framebuffer::console_cell(col, row, byte, color);
+        }
+    });
+}
+
 #[doc(hidden)]
 pub fn _print(args: fmt::Arguments) {
     use core::fmt::Write;
@@ -157,6 +226,10 @@ pub fn _print(args: fmt::Arguments) {
     // handlers also print, and re-entering this lock would deadlock.
     without_interrupts(|| {
         let _ = WRITER.lock().write_fmt(args);
+        // Mirror console output to COM1 as well: the serial log then
+        // carries the same lines the user sees on the VGA/framebuffer
+        // console, even on machines with no serial console attached.
+        crate::serial::_print(args);
     });
 }
 

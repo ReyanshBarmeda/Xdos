@@ -1,6 +1,6 @@
 //! System call dispatch — see `userland/abi/syscall_numbers.json`.
 
-use crate::{ipc, keyboard, scheduler, security, serial, vfs};
+use crate::{ipc, keyboard, print, println, scheduler, security, serial, vfs};
 use core::slice;
 
 pub const SYS_WRITE: u64 = 1;
@@ -28,13 +28,13 @@ extern "C" {
 pub fn init() {
     unsafe {
         crate::cpu::init_syscall_msrs(
-            syscall_entry as u64,
+            syscall_entry as *const () as u64,
             crate::gdt::KERNEL_CODE_SELECTOR,
             crate::gdt::USER_CODE_SELECTOR,
             crate::gdt::USER_DATA_SELECTOR,
         );
     }
-    serial_println!("[ ok ] syscalls enabled (amd64 syscall/sysret)");
+    println!("[ ok ] syscalls enabled (amd64 syscall/sysret)");
 }
 
 #[no_mangle]
@@ -163,11 +163,11 @@ fn sys_yield() -> i64 {
 }
 
 fn sys_getpid() -> i64 {
-    scheduler::current_pid().map(i64::from).unwrap_or(-1)
+    scheduler::current_pid().map(|pid| pid as i64).unwrap_or(-1)
 }
 
 fn sys_exit(code: u64) -> i64 {
-    serial_println!("[xdos] process exit {}", code);
+    println!("[xdos] process exit {}", code);
     crate::cpu::halt_loop();
 }
 

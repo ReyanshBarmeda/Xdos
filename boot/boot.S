@@ -24,6 +24,11 @@ header_start:
     .long 0
     .long 0
 
+    # Multiboot2 tags must start on an 8-byte boundary; the 20-byte
+    # framebuffer tag above leaves us 4 bytes short, so pad before the
+    # end tag or GRUB reads the end tag's size field as a tag type.
+    .balign 8
+
     # end tag
     .word 0
     .word 0
@@ -53,7 +58,11 @@ start:
 
     lgdt [gdt64_pointer]
 
-    jmp 0x08:long_mode_start
+    # Far jump into the 64-bit code segment. Written in AT&T syntax because
+    # Clang's integrated assembler rejects `jmp 0x08:symbol` in Intel syntax.
+    .att_syntax prefix
+    ljmp $0x08, $long_mode_start
+    .intel_syntax noprefix
 
 check_multiboot:
     cmp eax, 0x36d76289

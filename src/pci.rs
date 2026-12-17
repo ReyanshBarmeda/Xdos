@@ -1,6 +1,7 @@
 //! PCI config space (port I/O).
 
-use crate::cpu::{inb, outb, io_wait};
+use crate::cpu::{inl, outl};
+use crate::println;
 
 const CONFIG_ADDRESS: u16 = 0xCF8;
 const CONFIG_DATA: u16 = 0xCFC;
@@ -23,16 +24,12 @@ fn config_read32(bus: u8, slot: u8, func: u8, offset: u8) -> u32 {
             | u32::from(slot) << 11
             | u32::from(func) << 8
             | u32::from(offset & 0xFC);
-        outb(CONFIG_ADDRESS, (address >> 24) as u8);
-        outb(CONFIG_ADDRESS + 1, (address >> 16) as u8);
-        outb(CONFIG_ADDRESS + 2, (address >> 8) as u8);
-        outb(CONFIG_ADDRESS + 3, address as u8);
-        io_wait();
-        let b0 = inb(CONFIG_DATA) as u32;
-        let b1 = inb(CONFIG_DATA + 1) as u32;
-        let b2 = inb(CONFIG_DATA + 2) as u32;
-        let b3 = inb(CONFIG_DATA + 3) as u32;
-        b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+        // CONFIG_ADDRESS and CONFIG_DATA are 32-bit registers. Byte-wide
+        // writes to 0xCF8+n do not set the upper address bytes (they hit
+        // unrelated ports), which made every slot read back the same
+        // garbage vendor/device id.
+        outl(CONFIG_ADDRESS, address);
+        inl(CONFIG_DATA)
     }
 }
 
@@ -59,8 +56,14 @@ pub fn scan() -> alloc::vec::Vec<PciDevice> {
                     class,
                     subclass,
                 });
-                if func == 0 && (reg >> 16 & 0x80) == 0 {
-                    break;
+                if func == 0 {
+                    // Header type (config offset 0x0C, bits 16-23) bit 7
+                    // is the multifunction flag; when clear, only
+                    // function 0 exists for this slot.
+                    let header = config_read32(bus, slot, func, 0x0C);
+                    if header & (1 << 23) == 0 {
+                        break;
+                    }
                 }
             }
         }
@@ -70,9 +73,9 @@ pub fn scan() -> alloc::vec::Vec<PciDevice> {
 
 pub fn init() -> alloc::vec::Vec<PciDevice> {
     let devices = scan();
-    serial_println!("[ ok ] PCI: {} device(s)", devices.len());
+    println!("[ ok ] PCI: {} device(s)", devices.len());
     for d in &devices {
-        serial_println!(
+        println!(
             "       {:02x}:{:02x}.{} {:04x}:{:04x} class {:02x}/{:02x}",
             d.bus,
             d.slot,

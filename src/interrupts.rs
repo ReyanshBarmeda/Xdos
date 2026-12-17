@@ -98,19 +98,19 @@ pub fn init_idt() {
     unsafe {
         let idt = &mut *core::ptr::addr_of_mut!(IDT);
 
-        idt.entries[0].set_handler(divide_by_zero_handler as u64, 0);
-        idt.entries[3].set_handler(breakpoint_handler as u64, 0);
-        idt.entries[6].set_handler(invalid_opcode_handler as u64, 0);
-        idt.entries[13].set_handler(general_protection_fault_handler as u64, 0);
-        idt.entries[14].set_handler(page_fault_handler as u64, 0);
+        idt.entries[0].set_handler(divide_by_zero_handler as *const () as u64, 0);
+        idt.entries[3].set_handler(breakpoint_handler as *const () as u64, 0);
+        idt.entries[6].set_handler(invalid_opcode_handler as *const () as u64, 0);
+        idt.entries[13].set_handler(general_protection_fault_handler as *const () as u64, 0);
+        idt.entries[14].set_handler(page_fault_handler as *const () as u64, 0);
 
         // The double-fault handler runs on its own IST stack so that a
         // kernel stack overflow produces a panic instead of a triple
         // fault and an instant reboot.
-        idt.entries[8].set_handler(double_fault_handler as u64, DOUBLE_FAULT_IST_INDEX);
+        idt.entries[8].set_handler(double_fault_handler as *const () as u64, DOUBLE_FAULT_IST_INDEX);
 
-        idt.entries[TIMER_VECTOR as usize].set_handler(timer_interrupt_handler as u64, 0);
-        idt.entries[KEYBOARD_VECTOR as usize].set_handler(keyboard_interrupt_handler as u64, 0);
+        idt.entries[TIMER_VECTOR as usize].set_handler(timer_interrupt_handler as *const () as u64, 0);
+        idt.entries[KEYBOARD_VECTOR as usize].set_handler(keyboard_interrupt_handler as *const () as u64, 0);
 
         // Re-borrow as shared for the 'static lifetime `load` requires.
         let idt_ref: &'static Idt = &*addr_of!(IDT);

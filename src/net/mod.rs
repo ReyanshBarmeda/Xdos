@@ -1,5 +1,7 @@
 //! Networking — driver hooks only (virtio-net later).
 
+use crate::println;
+
 pub trait NetDriver {
     fn name(&self) -> &'static str;
     fn send(&mut self, _packet: &[u8]) -> Result<(), &'static str> {
@@ -8,5 +10,5 @@ pub trait NetDriver {
 }
 
 pub fn init() {
-    serial_println!("[ ok ] net layer stub (no NIC bound)");
+    println!("[ ok ] net layer stub (no NIC bound)");
 }

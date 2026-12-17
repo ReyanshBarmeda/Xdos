@@ -24,6 +24,22 @@ pub unsafe fn inb(port: u16) -> u8 {
     value
 }
 
+/// Write a 32-bit word to an I/O port (required for PCI config space).
+#[inline]
+pub unsafe fn outl(port: u16, value: u32) {
+    asm!("out dx, eax", in("dx") port, in("eax") value,
+         options(nomem, nostack, preserves_flags));
+}
+
+/// Read a 32-bit word from an I/O port (required for PCI config space).
+#[inline]
+pub unsafe fn inl(port: u16) -> u32 {
+    let value: u32;
+    asm!("in eax, dx", out("eax") value, in("dx") port,
+         options(nomem, nostack, preserves_flags));
+    value
+}
+
 /// Burn one I/O cycle on an unused port. Some legacy hardware (notably
 /// the 8259 PIC) needs a moment to settle between command bytes.
 #[inline]
@@ -170,7 +186,6 @@ pub unsafe fn load_tss(selector: u16) {
 /// Reload CS. In 64-bit mode there is no far jump with an immediate
 /// operand, so the canonical trick is to push the new selector and a
 /// return address, then `retfq` into it.
-#[inline]
 const MSR_STAR: u32 = 0xC000_0081;
 const MSR_LSTAR: u32 = 0xC000_0082;
 const MSR_SFMASK: u32 = 0xC000_0084;

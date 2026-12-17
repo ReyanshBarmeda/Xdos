@@ -215,7 +215,12 @@ impl FrameAllocator {
     }
 
     pub fn used_frames(&self) -> usize {
-        self.used_frames
+        // `used_frames` also counts frames that were never marked free
+        // (reserved regions and memory above the installed RAM), so
+        // subtract those to report only frames actually occupied inside
+        // the usable pool.
+        let unavailable = MAX_FRAMES.saturating_sub(self.total_frames);
+        self.used_frames.saturating_sub(unavailable)
     }
 
     pub fn total_frames(&self) -> usize {
@@ -247,7 +252,7 @@ pub struct PageTable {
 impl PageTable {
     /// # Safety
     /// Only valid while `phys` is inside the identity-mapped window.
-    unsafe fn from_phys<'a>(phys: u64) -> &'a mut PageTable {
+    pub(crate) unsafe fn from_phys<'a>(phys: u64) -> &'a mut PageTable {
         &mut *(phys as *mut PageTable)
     }
 }

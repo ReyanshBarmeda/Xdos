@@ -24,7 +24,9 @@ script do the rest.
 | Physical memory | `src/memory.rs` | Multiboot2 memory map parsing, bitmap frame allocator (alloc **and** free) |
 | Virtual memory | `src/memory.rs` | 4 KiB page mapper, table walking, address translation |
 | Kernel heap | `src/allocator.rs` | Linked-list allocator with coalescing; `Box`, `Vec`, `String` all work |
-| Output | `src/vga_buffer.rs`, `src/serial.rs` | `println!` to VGA, `serial_println!` to COM1 |
+| Output | `src/vga_buffer.rs`, `src/serial.rs`, `src/framebuffer.rs` | `println!` to VGA text + framebuffer console + COM1; `serial_println!` to COM1 only |
+| Framebuffer console | `src/framebuffer.rs`, `src/font.rs` | 80x25 text console rendered with an embedded 8x16 VGA font below the GUI title bar |
+| GUI + mouse | `src/gui/mod.rs`, `src/mouse.rs` | Title bar and arrow pointer drawn on the framebuffer; PS/2 mouse polled in the shell task |
 
 On boot it runs a self-test (breakpoint exception, heap alloc/free/
 realloc, page translation, timer tick check), then echoes your keystrokes.
@@ -84,33 +86,36 @@ Xdos ready. Type something:
    IDT references its selectors) -> IDT (so faults are reportable) -> PIC
    (remap before enabling interrupts) -> frame allocator -> heap -> `sti`.
 
-## Verification status — please read
+## Windows build
 
-I verified everything I could without a Rust toolchain or emulator in my
-environment:
+A standalone Windows build script is included:
 
-- `boot.S` and `long_mode_start.S` assemble cleanly, and I checked the
-  disassembly: the pre-long-mode code really is 32-bit encoded, the far
-  jump encodes correctly, and the Multiboot2 pointer plumbing works.
-- The full image links against the linker script, with `__kernel_start`
-  and `__kernel_end` resolving correctly.
-- The Multiboot2 header was validated byte-for-byte: magic, checksum
-  arithmetic summing to zero, end tag, 8-byte alignment, and placement
-  within the spec's 32 KiB limit.
-- GDT/TSS/IDT descriptor bit-packing was checked against the Intel
-  layout (TSS size 104, access byte 0x89, code-segment L bit, gate type
-  0xE, base/limit round-trips).
-- Page-table index math, heap/identity-map collision safety, canonical
-  address form, bitmap sizing, and the PIT divisor were all verified
-  numerically.
-- Both keyboard scancode tables were checked for exact length and index
-  alignment against real scancode set 1.
+```
+.\build-windows.ps1 all      # assemble + cargo build + link + ISO + headless QEMU boot
+.\build-windows.ps1 build    # kernel ELF only (build\xdos.bin)
+.\build-windows.ps1 iso      # kernel ELF + bootable ISO (build\xdos.iso)
+.\build-windows.ps1 run      # boot existing ISO and print serial log tail
+```
 
-**What I could not do: compile the Rust, or boot it.** There is no
-`rustc` or `qemu` available to me and no network access to install them.
-The Rust is written carefully and the logic is checked, but it has never
-been through a compiler. Expect to hit some compile errors on the first
-`make run` — paste them to me and I'll fix them fast.
+It uses the `nightly-x86_64-pc-windows-gnu` host toolchain, Zig's bundled
+Clang (`pip install ziglang`) for `boot/*.S`, `rust-lld` for linking, and an
+Alpine WSL distro with `grub`, `grub-bios`, `xorriso`, `mtools` and
+`qemu-system-x86_64` for the ISO and boot test.
+
+## Verification status
+
+Built and booted in QEMU (BIOS, GRUB2, 1280x800 framebuffer, 256 MiB RAM):
+
+- The kernel library builds warning-free with `rustc 1.102.0-nightly`
+  (`cargo -Zjson-target-spec build --release`), links against the Multiboot2
+  linker script, and builds a bootable ISO with `grub-mkrescue`.
+- Boot log reaches the scheduler; the two counter tasks interleave on serial.
+- Self-test passes: breakpoint exception, heap alloc/free/realloc, page
+  translation, PIT timer ticking.
+- PCI scan finds the six QEMU devices (host bridge, ISA bridge, IDE, ACPI,
+  VGA, e1000) via 32-bit config-space I/O.
+- The framebuffer console shows the full boot log and echoes typed input;
+  scrolling and the mouse pointer were checked with QEMU screenshots.
 
 ## Known limitations
 
@@ -119,9 +124,6 @@ been through a compiler. Expect to hit some compile errors on the first
   directly at their physical addresses. Going beyond this means
   extending the boot mapping or moving to a higher-half kernel with a
   physical-memory offset mapping.
-- **Panicking while holding the VGA or serial lock will deadlock.** A
-  fault raised inside `_print` would try to re-take a lock it already
-  holds. The real fix is a `force_unlock` on the panic path.
 - **`active_level4_table()` hands out `&'static mut` repeatedly**, which
   is technically aliasing UB. It is the usual hobby-kernel shortcut and
   works in practice, but it is not sound.
@@ -129,6 +131,8 @@ been through a compiler. Expect to hit some compile errors on the first
   Multiprocessing needs the APIC and IO-APIC.
 - **Keyboard is US layout, no extended (0xE0) scancodes** — so no arrow
   keys yet.
+- **Mouse is polled, not interrupt-driven**, and uses raw PS/2 counts
+  without acceleration or scaling.
 - **The heap is fixed at 1 MiB** and cannot grow.
 
 ## Userland (C#, Figma, easy apps)

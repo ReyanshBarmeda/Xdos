@@ -1,0 +1,118 @@
+# Build and boot Xdos on Windows, without an MSYS/MinGW or Visual Studio
+# toolchain. The pieces:
+#
+#   * rustup nightly (x86_64-pc-windows-gnu host), plus rust-src and
+#     llvm-tools. The GNU-hosted toolchain links host build scripts
+#     itself, so no MSVC link.exe is required.
+#   * Zig's bundled Clang as the assembler for boot/*.S (GNU as is not
+#     present on a stock Windows box). Install with: pip install ziglang
+#   * rust-lld (ships inside the Rust toolchain) as the ELF linker.
+#   * WSL with an Alpine distro for grub-mkrescue/xorriso and QEMU:
+#       wsl --import alpine C:\wsl\alpine alpine-minirootfs.tar.gz --version 1
+#       wsl -d alpine -- apk add grub grub-bios xorriso mtools qemu-system-x86_64
+#
+# Usage:
+#   .\build-windows.ps1            # build + make ISO + boot headless in QEMU
+#   .\build-windows.ps1 build      # kernel ELF only (build\xdos.bin)
+#   .\build-windows.ps1 iso        # kernel ELF + build\xdos.iso
+#   .\build-windows.ps1 run        # boot the existing ISO, print serial log
+param(
+    [Parameter(Position = 0)]
+    [ValidateSet("all", "build", "iso", "run", "clean")]
+    [string]$Command = "all",
+    [string]$WslDistro = "alpine",
+    [string]$Zig = ""
+)
+
+$ErrorActionPreference = "Stop"
+$Root = $PSScriptRoot
+$Build = Join-Path $Root "build"
+$Toolchain = "nightly-x86_64-pc-windows-gnu"
+$Assemblies = @("boot", "long_mode_start", "context_switch", "syscall_entry", "usermode_entry")
+
+function Find-Zig {
+    if ($Zig) { return $Zig }
+    $fromPython = & python -c "import os, ziglang; print(os.path.join(os.path.dirname(ziglang.__file__), 'zig.exe'))" 2>$null
+    if ($LASTEXITCODE -eq 0 -and (Test-Path $fromPython)) { return $fromPython }
+    throw "zig.exe not found. Run 'pip install ziglang' or pass -Zig <path>."
+}
+
+function Invoke-Native {
+    param([string]$Exe, [string[]]$Arguments)
+    & $Exe @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$Exe failed with exit code $LASTEXITCODE" }
+}
+
+function Invoke-KernelBuild {
+    $env:Path = (Join-Path $env:USERPROFILE ".cargo\bin") + ";" + $env:Path
+    $env:RUSTUP_TOOLCHAIN = $Toolchain
+    New-Item -ItemType Directory -Force $Build | Out-Null
+
+    # Boot assembly. Zig's Clang integrated assembler produces ELF objects
+    # for x86_64-freestanding-none; boot.S is written to assemble under both
+    # GNU as and Clang.
+    $zigExe = Find-Zig
+    foreach ($name in $Assemblies) {
+        Invoke-Native $zigExe @(
+            "cc", "-target", "x86_64-freestanding-none", "-c",
+            (Join-Path $Root "boot\$name.S"), "-o", (Join-Path $Build "$name.o")
+        )
+    }
+
+    # Rust staticlib. -Zjson-target-spec is required by current nightlies
+    # for .json target specs.
+    Invoke-Native "cargo" @("-Zjson-target-spec", "build", "--release")
+
+    # Link the Multiboot2 ELF with the toolchain's rust-lld acting as ld.lld.
+    $lld = Join-Path $env:USERPROFILE ".rustup\toolchains\$Toolchain\lib\rustlib\x86_64-pc-windows-gnu\bin\rust-lld.exe"
+    $objs = $Assemblies | ForEach-Object { Join-Path $Build "$_.o" }
+    $lib = Join-Path $Root "target\x86_64-xdos\release\libxdos.a"
+    Invoke-Native $lld (@(
+        "-flavor", "gnu", "-m", "elf_x86_64", "-n", "-z", "noexecstack",
+        "-T", (Join-Path $Root "boot\linker.ld"),
+        "-o", (Join-Path $Build "xdos.bin")
+    ) + $objs + @($lib))
+    Write-Host "[xdos] built build\xdos.bin"
+}
+
+function Invoke-IsoBuild {
+    $script = @"
+set -e
+cd "$(ConvertTo-WslPath)"
+mkdir -p build/isofiles/boot/grub
+cp build/xdos.bin build/isofiles/boot/xdos.bin
+cp grub.cfg build/isofiles/boot/grub/grub.cfg
+grub-mkrescue -o build/xdos.iso build/isofiles >/dev/null 2>&1
+ls -l build/xdos.iso
+"@
+    & wsl.exe -d $WslDistro -- sh -c $script
+    if ($LASTEXITCODE -ne 0) { throw "grub-mkrescue failed in WSL distro '$WslDistro'" }
+}
+
+function ConvertTo-WslPath {
+    $p = $Root -replace '\\', '/'
+    return "/mnt/" + $p.Substring(0, 1).ToLower() + $p.Substring(2)
+}
+
+function Invoke-Qemu {
+    $script = @"
+set -e
+cd "$(ConvertTo-WslPath)"
+rm -f build/serial.log
+timeout 12 qemu-system-x86_64 -cdrom build/xdos.iso -m 256M -display none \
+    -serial file:build/serial.log -monitor none -no-reboot >/dev/null 2>&1 || true
+tr -d '\r' < build/serial.log | tail -25
+"@
+    & wsl.exe -d $WslDistro -- sh -c $script
+}
+
+if ($Command -eq "clean") {
+    Remove-Item -Recurse -Force (Join-Path $Root "build"), (Join-Path $Root "target") -ErrorAction SilentlyContinue
+    return
+}
+if ($Command -in @("all", "build", "iso")) { Invoke-KernelBuild }
+if ($Command -in @("all", "iso")) { Invoke-IsoBuild }
+if ($Command -in @("all", "run")) {
+    if (-not (Test-Path (Join-Path $Build "xdos.iso"))) { Invoke-IsoBuild }
+    Invoke-Qemu
+}

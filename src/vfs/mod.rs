@@ -2,6 +2,7 @@
 
 mod ramfs;
 
+use crate::println;
 use crate::sync::Mutex;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -76,7 +77,7 @@ static VFS: Mutex<Vfs> = Mutex::new(Vfs::new());
 
 pub fn init() {
     VFS.lock().mount_builtin();
-    serial_println!("[ ok ] VFS (ramfs) mounted");
+    println!("[ ok ] VFS (ramfs) mounted");
 }
 
 pub fn open(path: &str) -> Result<u32, i64> {

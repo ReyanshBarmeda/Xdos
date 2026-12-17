@@ -28,7 +28,7 @@ $(BUILD)/usermode_entry.o: boot/usermode_entry.S | $(BUILD)
 
 # Defer staleness checking to cargo rather than listing sources here.
 rustlib:
-	cargo build --release
+	cargo -Zjson-target-spec build --release
 
 kernel: $(BUILD)/boot.o $(BUILD)/long_mode_start.o $(BUILD)/context_switch.o $(BUILD)/syscall_entry.o $(BUILD)/usermode_entry.o rustlib
 	ld -n -z noexecstack -T boot/linker.ld -o $(KERNEL) \

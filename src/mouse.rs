@@ -1,6 +1,7 @@
 //! PS/2 auxiliary device (mouse) — polled packets.
 
 use crate::cpu::{inb, outb, io_wait};
+use crate::println;
 use crate::sync::Mutex;
 
 const DATA: u16 = 0x60;
@@ -58,15 +59,23 @@ pub fn init() {
         write_cmd(0xD4);
         write_data(0xF4); // enable streaming
     }
-    serial_println!("[ ok ] PS/2 mouse enabled (polled)");
+    println!("[ ok ] PS/2 mouse enabled (polled)");
 }
 
 pub fn poll() {
     unsafe {
-        while inb(STATUS) & 1 != 0 {
+        loop {
+            let status = inb(STATUS);
+            // Bit 0: controller has a byte for us. Bit 5: that byte came
+            // from the auxiliary (mouse) port rather than the keyboard.
+            // Leave keyboard bytes for the IRQ1 handler.
+            if status & 1 == 0 || status & 0x20 == 0 {
+                break;
+            }
             let b = inb(DATA);
             let mut inner = MOUSE.lock();
-            inner.packet[inner.idx] = b;
+            let idx = inner.idx;
+            inner.packet[idx] = b;
             inner.idx += 1;
             if inner.idx == 3 {
                 inner.idx = 0;

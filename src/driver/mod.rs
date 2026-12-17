@@ -1,7 +1,9 @@
 //! Driver framework — PCI probes register `Driver` implementations.
 
+use crate::println;
 use crate::pci::PciDevice;
 use crate::sync::Mutex;
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 pub trait Driver {
@@ -20,16 +22,16 @@ pub fn init_all(devices: &[PciDevice]) {
     for dev in devices {
         for drv in DRIVERS.lock().iter_mut() {
             if drv.probe(dev) {
-                serial_println!(
+                println!(
                     "[driver] probing {} for {:04x}:{:04x}",
                     drv.name(),
                     dev.vendor,
                     dev.device
                 );
                 if let Err(e) = drv.init() {
-                    serial_println!("[driver] {} init failed: {}", drv.name(), e);
+                    println!("[driver] {} init failed: {}", drv.name(), e);
                 } else {
-                    serial_println!("[driver] {} attached", drv.name());
+                    println!("[driver] {} attached", drv.name());
                 }
             }
         }
@@ -52,5 +54,5 @@ impl Driver for NetStub {
 
 pub fn init_framework() {
     register(Box::new(NetStub));
-    serial_println!("[ ok ] driver framework ready");
+    println!("[ ok ] driver framework ready");
 }

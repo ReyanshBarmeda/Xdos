@@ -125,7 +125,7 @@ unsafe fn init_stack(stack_top: u64, entry: extern "C" fn(u64) -> !, arg: u64) -
     let mut sp = stack_top as *mut u64;
 
     sp = sp.offset(-1);
-    *sp = task_trampoline as u64; // return address, popped by `ret`
+    *sp = task_trampoline as *const () as u64; // return address, popped by `ret`
 
     sp = sp.offset(-1);
     *sp = 0; // rbx

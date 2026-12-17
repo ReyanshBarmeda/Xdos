@@ -14,6 +14,7 @@ pub mod boot_info;
 pub mod cpu;
 pub mod driver;
 pub mod elf;
+pub mod font;
 pub mod framebuffer;
 pub mod gdt;
 pub mod gui;
@@ -177,8 +178,15 @@ extern "C" fn shell_task(_arg: u64) -> ! {
 
     loop {
         mouse::poll();
+        let mut typed = false;
         while let Some(ch) = keyboard::pop_char() {
             print!("{}", ch as char);
+            typed = true;
+        }
+        if typed {
+            gui::refresh_cursor();
+        } else {
+            gui::redraw_cursor();
         }
         cpu::hlt();
     }
@@ -247,6 +255,7 @@ fn panic(info: &PanicInfo) -> ! {
     unsafe {
         vga_buffer::WRITER.force_unlock();
         serial::SERIAL1.force_unlock();
+        framebuffer::force_unlock();
     }
 
     // Print to both sinks: serial survives a scrolled-off screen, and

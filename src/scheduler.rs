@@ -63,7 +63,7 @@ pub fn spawn_with_pid(
     let task = if pid == 0 {
         Box::new(Task::new(name, entry, arg)?)
     } else {
-        let id = task::next_id();
+        let id = crate::task::next_id();
         Box::new(Task::new_extended(id, pid, name, entry, arg, kind, cr3)?)
     };
     crate::cpu::without_interrupts(|| {
