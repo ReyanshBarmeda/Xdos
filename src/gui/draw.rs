@@ -235,23 +235,34 @@ impl<'a> Canvas<'a> {
         self.fill_rect(x, y, 1, h, color);
     }
 
+    #[inline]
+    fn fill_row(&self, x0: i32, x1: i32, y: i32, color: u32) {
+        if y < self.clip.y || y >= self.clip.bottom() {
+            return;
+        }
+        let xa = x0.max(self.clip.x);
+        let xb = x1.min(self.clip.right() - 1);
+        if xa <= xb {
+            self.fb
+                .fill_rect(self.ox + xa, self.oy + y, xb - xa + 1, 1, color);
+        }
+    }
+
     pub fn circle_fill(&self, cx: i32, cy: i32, r: i32, color: u32) {
         if r <= 0 {
             return;
         }
         let y0 = (cy - r).max(self.clip.y);
         let y1 = (cy + r).min(self.clip.bottom() - 1);
-        let x0 = (cx - r).max(self.clip.x);
-        let x1 = (cx + r).min(self.clip.right() - 1);
-        let rr = r * r;
+        let rr = (r as i64) * (r as i64);
         for yy in y0..=y1 {
-            let dy = yy - cy;
-            for xx in x0..=x1 {
-                let dx = xx - cx;
-                if dx * dx + dy * dy <= rr {
-                    self.fb.put_pixel(self.ox + xx, self.oy + yy, color);
-                }
+            let dy = (yy - cy) as i64;
+            let rem = rr - dy * dy;
+            if rem < 0 {
+                continue;
             }
+            let dx = isqrt_i64(rem) as i32;
+            self.fill_row(cx - dx, cx + dx, yy, color);
         }
     }
 
@@ -262,18 +273,24 @@ impl<'a> Canvas<'a> {
         let inner = (r - thickness).max(0);
         let y0 = (cy - r).max(self.clip.y);
         let y1 = (cy + r).min(self.clip.bottom() - 1);
-        let x0 = (cx - r).max(self.clip.x);
-        let x1 = (cx + r).min(self.clip.right() - 1);
-        let rr = r * r;
-        let ri = inner * inner;
+        let rr = (r as i64) * (r as i64);
+        let ri = (inner as i64) * (inner as i64);
         for yy in y0..=y1 {
-            let dy = yy - cy;
-            for xx in x0..=x1 {
-                let dx = xx - cx;
-                let d = dx * dx + dy * dy;
-                if d <= rr && d >= ri {
-                    self.fb.put_pixel(self.ox + xx, self.oy + yy, color);
-                }
+            let dy = (yy - cy) as i64;
+            let outer_rem = rr - dy * dy;
+            if outer_rem < 0 {
+                continue;
+            }
+            let outer_d = isqrt_i64(outer_rem) as i32;
+            // Pixels strictly inside the inner circle (d^2 < ri) are the
+            // hole; split the row into a left and a right span around it.
+            let hole_rem = ri - 1 - dy * dy;
+            if inner > 0 && hole_rem >= 0 {
+                let inner_d = isqrt_i64(hole_rem) as i32;
+                self.fill_row(cx - outer_d, cx - inner_d - 1, yy, color);
+                self.fill_row(cx + inner_d + 1, cx + outer_d, yy, color);
+            } else {
+                self.fill_row(cx - outer_d, cx + outer_d, yy, color);
             }
         }
     }
@@ -398,6 +415,20 @@ impl<'a> Canvas<'a> {
         let w = self.text_width(s, scale);
         self.text_bg(cx - w / 2, y, s, fg, bg, scale);
     }
+}
+
+/// Integer floor square root for non-negative inputs (Newton iteration).
+fn isqrt_i64(n: i64) -> i64 {
+    if n <= 0 {
+        return 0;
+    }
+    let mut x = n;
+    let mut y = (x + 1) / 2;
+    while y < x {
+        x = y;
+        y = (x + n / x) / 2;
+    }
+    x
 }
 
 /// The Xdos badge: rounded square with a bold diagonal X.

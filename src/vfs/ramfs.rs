@@ -7,7 +7,7 @@ pub fn seed(vfs: &mut Vfs) {
     );
     vfs.write_file(
         "/motd.txt",
-        b"Xdos 0.2.0\nHave fun exploring the desktop.\n".to_vec(),
+        b"Xdos 0.2.1\nHave fun exploring the desktop.\n".to_vec(),
     );
     vfs.write_file(
         "/notes.txt",

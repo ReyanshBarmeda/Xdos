@@ -11,7 +11,7 @@ Boot sequence
 1. **GRUB2 boot menu** - `grub.cfg` plus the generated theme in
    `boot/grub/theme/` (1024x768 PNG background, 9-slice menu/selection/
    terminal-box pixmaps, countdown progress bar, `Unifont Regular 16` text).
-   The menu offers *Xdos OS 0.2.0 - Graphical Desktop*, *Reboot* and
+   The menu offers *Xdos OS 0.2.1 - Graphical Desktop*, *Reboot* and
    *Shut Down* and times out after 5 seconds. GRUB loads the kernel as a
    Multiboot2 image and supplies a 1024x768 linear framebuffer with the
    nearest colour depth the firmware supports (`depth = 0` in the header).
@@ -116,7 +116,13 @@ open, and finally the mouse cursor. The window stack doubles as z-order;
 clicking, launching or restoring a window moves it to the top. `Canvas`
 clipping (`put_pixel`, fills, text, rounded rectangles, circles) keeps
 window contents inside their client area. The shell-frame shadow and 3D
-window frame are drawn by `draw_window`.
+window frame are drawn by `draw_window`. Since 0.2.1, `circle_fill` and
+`circle_outline` compute integer row extents with a Newton integer square
+root and emit one clipped horizontal span per row instead of testing every
+pixel of the bounding square; `draw_shadow` paints only the visible 4-pixel
+right and 5-pixel bottom strips of the offset shadow, because the opaque
+frame covers the rest. This removes most of the shadow overdraw and makes
+wallpaper rings/start-menu polish much cheaper to redraw.
 
 Each window wraps a boxed `App` (single instance per `AppId`; launching an
 already-open app restores and focuses it). The desktop loop polls the
@@ -185,8 +191,9 @@ Known limitations
 - **Software compositor only.** Everything is rendered to a single linear
   framebuffer with no hardware acceleration, double buffering or vsync:
   full-screen redraws are expensive under pure emulation (TCG), and screen
-  tearing is possible. Clock ticks avoid full redraws and app updates are
-  throttled, which keeps the desktop usable.
+  tearing is possible. Clock ticks avoid full redraws, app updates are
+  throttled, and 0.2.1 added span-based circles plus visible-strip-only
+  shadows, which keeps the desktop usable.
 - **Clock is uptime, not wall time.** The panel shows `UP hh:mm:ss` from
   the PIT; there is no RTC driver or timezone support.
 - **In-memory filesystem.** ramfs and Notepad contents are lost on reboot;

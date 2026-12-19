@@ -9,12 +9,12 @@ interrupts, preemptive scheduling, drivers, a linear-framebuffer console,
 and a small graphical desktop. It has zero crates.io dependencies and no
 external bootloader crate.
 
-Release **0.2.0** is the current fixed release. It boots through a branded
-GRUB2 boot menu, shows a graphical boot splash, and starts a full-screen
-software-composited desktop with a taskbar, start menu, draggable windows,
-and nine built-in applications and games.
+Release **0.2.1** is the current fixed patch release. It boots through a
+branded GRUB2 boot menu, shows a graphical boot splash, and starts a
+full-screen software-composited desktop with a taskbar, start menu,
+draggable windows, and nine built-in applications and games.
 
-![Xdos 0.2.0 desktop](assets/screenshots/desktop.png)
+![Xdos desktop](assets/screenshots/desktop.png)
 
 More screenshots: [GRUB boot menu](assets/screenshots/grub-menu.png),
 [start menu](assets/screenshots/start-menu.png),
@@ -23,20 +23,38 @@ More screenshots: [GRUB boot menu](assets/screenshots/grub-menu.png),
 [2048](assets/screenshots/games-2048.png).
 
 
+Problems in older releases
+---------------------------
+
+- **v0.1.0 was FAILED: unbootable in VirtualBox.** It also had no visible
+  bootloader branding, logo, or desktop. Its Multiboot2 header requested a
+  0x0 framebuffer, so GRUB picked a firmware-default mode while the kernel
+  assumed a 1280x800 32 bpp surface; the only graphics were a title bar,
+  framebuffer console and cursor. **Do not use v0.1.0.**
+- **v0.2.0 fixed the boot/desktop problems but still had slow redraws under
+  emulation.** Circle drawing tested every pixel in a bounding square and
+  window shadows painted the whole window-sized rectangle before the opaque
+  frame covered almost all of it. The version strings and theme still said
+  0.2.0. Both are fixed in v0.2.1.
+
 Release status
 --------------
 
-- **v0.2.0 (current, fixed)** - adds the GRUB theme, boot splash, graphical
-  desktop, apps and games, 16/24/32 bpp framebuffer support for BIOS VBE and
-  UEFI GOP, and improved input. Download
-  `xdos-v0.2.0.iso` from the
+- **v0.2.1 (current, fixed patch)** - faster rendering: span-based
+  `circle_fill`/`circle_outline` and visible-strip-only window/menu shadows;
+  version, splash, theme, shell and docs updated to 0.2.1; explicit problem
+  notes in `RELEASE.md` and GitHub release notes. Download
+  `xdos-v0.2.1.iso` from the
+  [v0.2.1 release](https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.2.1).
+- **v0.2.0 (previous fixed release)** - introduced the GRUB theme, boot
+  splash, graphical desktop, apps and games, 16/24/32 bpp framebuffer
+  support for BIOS VBE and UEFI GOP, and improved input. Superseded by
+  v0.2.1. See the
   [v0.2.0 release](https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.2.0).
-- **v0.1.0 (FAILED - unbootable in VirtualBox)** - superseded. The v0.1.0
-  image did not boot in VirtualBox and had no visible bootloader branding,
-  logo, or desktop. Do not use it. See the
+- **v0.1.0 (FAILED - unbootable in VirtualBox)** - superseded and marked as
+  failed; see the
   [v0.1.0 release](https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.1.0)
-  for the failure notice and
-  [`RELEASE.md`](RELEASE.md) for the full release history, checksums and
+  and [`RELEASE.md`](RELEASE.md) for the full history, checksums and
   verification matrix.
 
 There are several guides for kernel developers and users in the
@@ -53,7 +71,7 @@ Documentation/ directory:
 Please read `Documentation/admin-guide/README.md` first.
 
 
-What is in 0.2.0
+What is in 0.2.x
 ----------------
 
 - **Branded GRUB2 boot menu** - generated theme with a dark blue/cyan Xdos
@@ -65,7 +83,8 @@ What is in 0.2.0
   top panel with Start button, taskbar buttons and uptime clock, start menu,
   draggable/minimizable/closable/focusable windows, software mouse cursor,
   keyboard and mouse routing. Clock ticks repaint only the panel and game
-  updates are throttled to about 30 Hz.
+  updates are throttled to about 30 Hz. 0.2.1 adds span-based circle draws
+  and only paints visible shadow strips.
 - **Applications** - Terminal (the Xdos shell), Files (browse and preview the
   ramfs), Notepad (edit/save `notes.txt`), Calculator, and About Xdos.
 - **Games** - Snake (arrows/WASD), Pong (mouse/keyboard), Tic-Tac-Toe
@@ -102,14 +121,14 @@ On Windows:
 
 To boot a downloaded release ISO:
 
-    qemu-system-x86_64 -cdrom xdos-v0.2.0.iso -m 256M
+    qemu-system-x86_64 -cdrom xdos-v0.2.1.iso -m 256M
 
 For UEFI testing, attach OVMF pflash images to a q35 machine:
 
     qemu-system-x86_64 -machine q35 -m 256M \
         -drive if=pflash,format=raw,readonly=on,file=/usr/share/qemu/edk2-x86_64-code.fd \
         -drive if=pflash,format=raw,file=ovmf-vars.fd \
-        -cdrom xdos-v0.2.0.iso -net none
+        -cdrom xdos-v0.2.1.iso -net none
 
 VirtualBox can boot the same ISO (attach it as an optical drive and start
 the VM); the image avoids assumptions about a specific VBE layout and

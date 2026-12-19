@@ -26,8 +26,8 @@ Boot flow
 
 1. GRUB2 loads the themed menu from `grub.cfg` and `boot/grub/theme/`
    (1024x768 styled background, framed menu, countdown bar, Graphical
-   Desktop / Reboot / Shut Down entries). The menu times out after 5
-   seconds.
+   Desktop / Reboot / Shut Down entries, current menu label *Xdos OS 0.2.1 -
+   Graphical Desktop*). The menu times out after 5 seconds.
 2. GRUB loads `/boot/xdos.bin` as a Multiboot2 image. The kernel header asks
    for a 1024x768 framebuffer with no fixed colour depth; GRUB selects the
    nearest supported mode (24 or 32 bpp on typical BIOS VBE and UEFI GOP
@@ -158,12 +158,14 @@ Download the latest ISO from the releases page:
 
     https://github.com/ReyanshBarmeda/Xdos/releases
 
-The current release is **v0.2.0** (`xdos-v0.2.0.iso`). Release **v0.1.0**
-is marked FAILED (unbootable in VirtualBox) and should not be used.
+The current release is **v0.2.1** (`xdos-v0.2.1.iso`), a patch release on top
+of v0.2.0 with faster circle/shadow rendering and refreshed 0.2.1
+branding/docs. Release **v0.2.0** was the first fixed release; **v0.1.0** is
+marked FAILED (unbootable in VirtualBox) and should not be used.
 
 Boot in QEMU (BIOS/VBE)::
 
-    qemu-system-x86_64 -cdrom xdos-v0.2.0.iso -m 256M
+    qemu-system-x86_64 -cdrom xdos-v0.2.1.iso -m 256M
 
 Add `-serial stdio` to mirror COM1 output to your terminal.
 
@@ -173,9 +175,9 @@ Boot in QEMU with UEFI (OVMF) using q35 and pflash firmware::
     qemu-system-x86_64 -machine q35 -m 256M \
         -drive if=pflash,format=raw,readonly=on,file=/usr/share/qemu/edk2-x86_64-code.fd \
         -drive if=pflash,format=raw,file=ovmf-vars.fd \
-        -cdrom xdos-v0.2.0.iso -net none
+        -cdrom xdos-v0.2.1.iso -net none
 
-Boot in VirtualBox (BIOS): create a 64-bit VM, attach `xdos-v0.2.0.iso` to
+Boot in VirtualBox (BIOS): create a 64-bit VM, attach `xdos-v0.2.1.iso` to
 the optical drive, and start it. The image asks for a standard VBE/GOP mode
 and handles 16, 24 and 32 bpp direct-RGB framebuffers, including the 24 bpp
 modes VirtualBox exposes. Enable the VM's PS/2 mouse (the default) for
@@ -205,17 +207,19 @@ KVM or on real hardware.
 Verification status
 -------------------
 
-Verified for **v0.2.0** in QEMU with `rustc 1.102.0-nightly`:
+Verified for **v0.2.1** in QEMU with `rustc 1.102.0-nightly`:
 
 - The kernel library builds warning-free (`cargo -Zjson-target-spec build
   --release`), links with `boot/linker.ld`, and produces a bootable ISO with
   `grub-mkrescue`.
-- **QEMU BIOS (i440FX + VGA VBE)**: GRUB theme menu renders at 1024x768;
-  kernel boots with `framebuffer 1024x768 @ 0xfd000000 pitch 3072 bpp 24`
-  (and was also exercised at 800x600x24 and 1024x768x32 during
-  development); boot splash, desktop, start menu, all nine apps/games,
-  window drag/minimize/restore/close, taskbar focus, terminal commands, and
-  tick/clock updates were checked with QEMU screenshots.
+- **QEMU BIOS (i440FX + VGA VBE)**: GRUB theme menu renders at 1024x768
+  (0.2.1 label/theme); kernel boots with `framebuffer 1024x768 @
+  0xfd000000 pitch 3072 bpp 24` (v0.2.0 was also exercised at 800x600x24
+  and 1024x768x32 during development); boot splash, desktop, start menu,
+  all nine apps/games, window drag/minimize/restore/close, taskbar focus,
+  terminal commands, and tick/clock updates were checked with QEMU
+  screenshots. v0.2.1 adds verified span-based circle rendering and
+  visible-strip-only window/menu shadows.
 - **QEMU UEFI (q35 + OVMF)**: GRUB theme menu renders at 1024x768; kernel
   boots via GOP with `framebuffer 1024x768 @ 0x80000000 pitch 3072 bpp 24`;
   desktop renders.
@@ -227,9 +231,11 @@ Verified for **v0.2.0** in QEMU with `rustc 1.102.0-nightly`:
   standard GRUB2 setup, leaving colour depth to the firmware, and adding
   16/24/32 bpp support. Report any remaining VirtualBox issue with your VM
   settings and serial log (`-serial file:serial.log` equivalent/com1 log).
-- The v0.2.0 release ISO passes the same boot test and its SHA-256 matches
+- The v0.2.1 release ISO passes the same boot test and its SHA-256 matches
   the GitHub asset digest recorded in `RELEASE.md`.
 
-The previous **v0.1.0** ISO is marked as failed: it was unbootable in
-VirtualBox and lacked visible boot branding and a desktop. Its checksum and
-failure notes are kept in `RELEASE.md` for reference.
+The **v0.2.0** ISO was the first fixed release (same desktop and apps, slower
+redraws under emulation, older 0.2.0 labels). The previous **v0.1.0** ISO is
+marked as failed: it was unbootable in VirtualBox and lacked visible boot
+branding and a desktop. Its checksum and failure notes are kept in
+`RELEASE.md` for reference.

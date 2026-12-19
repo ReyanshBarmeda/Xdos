@@ -110,8 +110,10 @@ Regenerate them at any time with:
 
     python3 tools/gen-grub-theme.py
 
-Both `Makefile` (`make iso`) and `build-windows.ps1 iso` copy `grub.cfg`
-and `boot/grub/theme/` into the ISO tree under `/boot/grub/`. The GRUB
+The generator also draws the version tagline into `background.png`, so run
+it after bumping the version (0.2.1 is the current version). Both `Makefile`
+(`make iso`) and `build-windows.ps1 iso` copy `grub.cfg` and
+`boot/grub/theme/` into the ISO tree under `/boot/grub/`. The GRUB
 configuration sets `gfxmode=1024x768x32,1024x768x24,800x600x32,800x600x24,auto`
 and loads `unicode.pf2` for the theme font.
 
@@ -138,8 +140,8 @@ Tool-specific notes
 - `grub.cfg` embeds a `multiboot2 /boot/xdos.bin` command, while GRUB
   automatically bundles its own core image, fonts and modules via
   `grub-mkrescue`.
-- UEFI test invocation used during 0.2.0 development (run from the repo
-  root, reusing an imported Alpine WSL distro):
+- UEFI test invocation used during 0.2.x development (0.2.0 and 0.2.1; run
+  from the repo root, reusing an imported Alpine WSL distro):
 
       cp /usr/share/qemu/edk2-i386-vars.fd build/ovmf-vars.fd
       qemu-system-x86_64 -machine q35 -m 256M -display none \
@@ -178,8 +180,13 @@ Problems after upgrading
   `[ ok ] framebuffer WxH @ ADDR pitch P bpp B` line. If the mode is not
   16/24/32 bpp direct RGB, the kernel falls back to the text-mode shell;
   adjust `gfxmode` in `grub.cfg` or the VM's video settings.
-- **VirtualBox** - VirtualBox was not available in the 0.2.0 build
+- **VirtualBox** - VirtualBox was not available in the 0.2.x build
   environment. The fixes target its standard BIOS/VBE graphics path
   (1024x768 24/32 bpp, explicit framebuffer channel layout, PS/2 input);
   report the VirtualBox version, VM settings and serial log if a problem
   remains. Do not use the v0.1.0 ISO, which was reported unbootable there.
+- **Slow redraws under emulation** - 0.2.1 changed `circle_fill` /
+  `circle_outline` to row spans and window/menu shadows to visible strips
+  only. If you change those primitives, keep clipping and the `fill_row`
+  bounds checks intact; the wallpaper rings and start-menu shadow depend on
+  them.

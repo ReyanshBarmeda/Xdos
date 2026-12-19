@@ -483,7 +483,7 @@ fn draw_wallpaper(c: &Canvas, w: i32, h: i32) {
         mix(base, rgb(8, 16, 32), 96),
     );
     let label_col = mix(base, rgb(148, 163, 184), 124);
-    c.text_centered(wx + logo_size / 2, wy + logo_size + 14, "Xdos 0.2.0", label_col, 2);
+    c.text_centered(wx + logo_size / 2, wy + logo_size + 14, "Xdos 0.2.1", label_col, 2);
     c.text_centered(
         wx + logo_size / 2,
         wy + logo_size + 48,
@@ -516,12 +516,21 @@ fn draw_desktop_icons(c: &Canvas, mx: i32, my: i32) {
     }
 }
 
+/// Draw the visible strips of the 4px-right / 5px-bottom drop shadow.
+/// The opaque window or menu frame covers the rest of the offset shadow
+/// rectangle, so skipping the covered area removes most of the overdraw.
+fn draw_shadow(c: &Canvas, x: i32, y: i32, w: i32, h: i32) {
+    let shadow = rgb(4, 8, 16);
+    c.fill_rect(x + w, y + 5, 4, h, shadow);
+    c.fill_rect(x + 4, y + h, w, 5, shadow);
+}
+
 fn draw_window(c: &Canvas, fb: &Fb, w: &mut Window, active: bool, mx: i32, my: i32) {
     let ow = w.outer_w();
     let oh = w.outer_h();
 
-    // Drop shadow.
-    c.fill_rect(w.x + 4, w.y + 5, ow, oh, rgb(4, 8, 16));
+    // Drop shadow (only the strips not covered by the opaque frame).
+    draw_shadow(c, w.x, w.y, ow, oh);
 
     // Frame and title bar.
     let border = if active { rgb(56, 189, 248) } else { rgb(51, 65, 85) };
@@ -650,7 +659,7 @@ fn draw_start_menu(c: &Canvas, mx: i32, my: i32) {
     let menu = menu_rect();
 
     // Shadow and frame.
-    c.fill_rect(menu.x + 4, menu.y + 5, menu.w, menu.h, rgb(4, 8, 16));
+    draw_shadow(c, menu.x, menu.y, menu.w, menu.h);
     c.fill_rect(menu.x, menu.y, menu.w, menu.h, rgb(51, 65, 85));
     c.fill_rect(menu.x + 1, menu.y + 1, menu.w - 2, menu.h - 2, rgb(10, 19, 35));
 
@@ -658,7 +667,7 @@ fn draw_start_menu(c: &Canvas, mx: i32, my: i32) {
     let hx = menu.x + 12;
     let hy = menu.y + 8;
     draw_logo(c, hx, hy, 26, rgb(56, 189, 248), rgb(12, 27, 48));
-    c.text(hx + 34, menu.y + 7, "Xdos 0.2.0", rgb(240, 246, 255), 1);
+    c.text(hx + 34, menu.y + 7, "Xdos 0.2.1", rgb(240, 246, 255), 1);
     c.text(hx + 34, menu.y + 23, "Applications & Games", rgb(125, 145, 170), 1);
     c.hline(menu.x + 1, menu.y + MENU_HEADER_H - 1, menu.w - 2, rgb(30, 52, 84));
 
