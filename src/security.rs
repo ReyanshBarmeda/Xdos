@@ -20,11 +20,12 @@ pub fn verify_user_buffer(ptr: u64, len: u64) -> Result<(), i64> {
         return Ok(());
     }
 
-    // User regions: load segments below 512 MiB and stack near USER_STACK_TOP.
-    const USER_LO: u64 = 0x0000_0000_0040_0000;
-    const USER_HI: u64 = 0x0000_0000_0080_0000 + 64 * 1024;
-    if ptr >= USER_LO && end < USER_HI {
-        return Ok(());
+    // Walk the current page tables and require user permission on every
+    // page covering [ptr, ptr + len). This covers the PE image, stub
+    // page and stack without hard-coded ranges.
+    if crate::memory::user_range_ok(ptr, len) {
+        Ok(())
+    } else {
+        Err(-14)
     }
-    Err(-14)
 }

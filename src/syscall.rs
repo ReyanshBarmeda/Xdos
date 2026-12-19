@@ -1,5 +1,6 @@
 //! System call dispatch — see `userland/abi/syscall_numbers.json`.
 
+use crate::task::TaskKind;
 use crate::{ipc, keyboard, print, println, scheduler, security, serial, vfs};
 use core::slice;
 
@@ -12,6 +13,11 @@ pub const SYS_IPC_SEND: u64 = 24;
 pub const SYS_IPC_RECV: u64 = 25;
 pub const SYS_GETPID: u64 = 39;
 pub const SYS_EXIT: u64 = 60;
+
+// Win64 API thunk syscalls used by the PE loader's stub page.
+pub const SYS_WIN_GETSTDHANDLE: u64 = 0x100;
+pub const SYS_WIN_WRITEFILE: u64 = 0x101;
+pub const SYS_WIN_EXITPROCESS: u64 = 0x102;
 
 pub const ENOSYS: i64 = 38;
 pub const EINVAL: i64 = 22;
@@ -58,6 +64,9 @@ pub extern "C" fn syscall_dispatch(
         SYS_IPC_RECV => sys_ipc_recv(a1, a2),
         SYS_GETPID => sys_getpid(),
         SYS_EXIT => sys_exit(a1),
+        SYS_WIN_GETSTDHANDLE => sys_win_getstdhandle(a1),
+        SYS_WIN_WRITEFILE => sys_win_writefile(a1, a2, a3, a4),
+        SYS_WIN_EXITPROCESS => sys_exit(a1),
         _ => -ENOSYS,
     }
 }
@@ -167,8 +176,58 @@ fn sys_getpid() -> i64 {
 }
 
 fn sys_exit(code: u64) -> i64 {
+    crate::win32::finish(code as i64);
+    if scheduler::current_process_kind() == Some(TaskKind::User) {
+        crate::serial_println!("[xdos] user process exited with code {}", code);
+        scheduler::exit_current_user();
+    }
     println!("[xdos] process exit {}", code);
     crate::cpu::halt_loop();
+}
+
+/// `GetStdHandle(nStdHandle)`: map the three Windows pseudo-handles
+/// (STD_OUTPUT_HANDLE=-11, STD_ERROR_HANDLE=-10, STD_INPUT_HANDLE=-12)
+/// onto Xdos console handles 1, 2 and 0. Match the low 32 bits so both
+/// sign-extended 64-bit constants and zero-extended 32-bit `mov ecx, -11`
+/// encodings work.
+fn sys_win_getstdhandle(which: u64) -> i64 {
+    match which as u32 {
+        0xFFFF_FFF5 => 1, // -11 stdout
+        0xFFFF_FFF6 => 2, // -10 stderr
+        0xFFFF_FFF4 => 0, // -12 stdin
+        _ => -1,
+    }
+}
+
+/// `WriteFile(hFile, lpBuffer, nNumberOfBytesToWrite, lpNumberOfBytesWritten)`.
+/// Bytes go to COM1 and the Win32 capture buffer; the count is stored
+/// back through `lpNumberOfBytesWritten` when non-null.
+fn sys_win_writefile(handle: u64, buf_ptr: u64, len: u64, written_ptr: u64) -> i64 {
+    if handle != 1 && handle != 2 {
+        return -EINVAL;
+    }
+    if security::verify_user_buffer(buf_ptr, len).is_err() {
+        return -EFAULT;
+    }
+    if len > 64 * 1024 {
+        return -EINVAL;
+    }
+    if len > 0 {
+        let buf = unsafe { slice::from_raw_parts(buf_ptr as *const u8, len as usize) };
+        for &b in buf {
+            serial::write_byte(b);
+        }
+        crate::win32::write(buf);
+    }
+    if written_ptr != 0 {
+        if security::verify_user_buffer(written_ptr, 4).is_err() {
+            return -EFAULT;
+        }
+        unsafe {
+            *(written_ptr as *mut u32) = len as u32;
+        }
+    }
+    len as i64
 }
 
 fn user_cstr(ptr: u64) -> Option<&'static str> {

@@ -26,6 +26,19 @@ const IST_STACK_SIZE: usize = 4096 * 5;
 /// is what matters; it is never read or written through Rust.
 static mut DOUBLE_FAULT_STACK: [u8; IST_STACK_SIZE] = [0; IST_STACK_SIZE];
 
+/// Ring-0 stack used by interrupts that arrive while user code is
+/// running. The CPU loads TSS.RSP0 on a ring 3 -> ring 0 transition, so
+/// this must be a valid, writable kernel stack. User processes are
+/// currently non-preemptive, but the PIT still fires every tick and
+/// needs somewhere safe to push its interrupt frame.
+const PRIVILEGE_STACK_SIZE: usize = 16 * 1024;
+
+#[repr(align(16))]
+#[allow(dead_code)] // only the stack's memory is used, never read as a value
+struct PrivilegeStack([u8; PRIVILEGE_STACK_SIZE]);
+
+static mut PRIVILEGE_STACK: PrivilegeStack = PrivilegeStack([0; PRIVILEGE_STACK_SIZE]);
+
 #[repr(C, packed(4))]
 #[derive(Clone, Copy)]
 pub struct Tss {
@@ -61,8 +74,8 @@ static mut GDT: [u64; 7] = [0; 7];
 pub const KERNEL_CODE_SELECTOR: u16 = 0x08; // index 1
 pub const KERNEL_DATA_SELECTOR: u16 = 0x10; // index 2
 pub const TSS_SELECTOR: u16 = 0x18; // index 3
-pub const USER_CODE_SELECTOR: u16 = 0x28 | 3; // index 5, ring 3
-pub const USER_DATA_SELECTOR: u16 = 0x30 | 3; // index 6, ring 3
+pub const USER_DATA_SELECTOR: u16 = 0x28 | 3; // index 5, ring 3 (0x2B)
+pub const USER_CODE_SELECTOR: u16 = 0x30 | 3; // index 6, ring 3 (0x33)
 
 /// Long-mode kernel code segment: present, ring 0, executable,
 /// readable, with the L (64-bit) flag set.
@@ -99,6 +112,8 @@ pub fn init() {
 
         let tss = &mut *core::ptr::addr_of_mut!(TSS);
         tss.interrupt_stack_table[(DOUBLE_FAULT_IST_INDEX - 1) as usize] = stack_end;
+        tss.privilege_stack_table[0] =
+            addr_of!(PRIVILEGE_STACK) as u64 + PRIVILEGE_STACK_SIZE as u64;
 
         let tss_base = addr_of!(TSS) as u64;
         let tss_limit = (size_of::<Tss>() - 1) as u32;
@@ -110,8 +125,12 @@ pub fn init() {
         gdt[2] = KERNEL_DATA_DESCRIPTOR;
         gdt[3] = tss_low;
         gdt[4] = tss_high;
-        gdt[5] = USER_CODE_DESCRIPTOR;
-        gdt[6] = USER_DATA_DESCRIPTOR;
+        // Order matters for SYSRET: it derives CS from STAR[63:48]+16
+        // and SS from STAR[63:48]+8. Putting user data at index 5
+        // (0x28) and user code at index 6 (0x30) lets SYSRET land on
+        // 0x33:0x2B, matching the usual SysV x86_64 layout.
+        gdt[5] = USER_DATA_DESCRIPTOR;
+        gdt[6] = USER_CODE_DESCRIPTOR;
 
         let pointer = DescriptorTablePointer {
             limit: (size_of::<[u64; 7]>() - 1) as u16,

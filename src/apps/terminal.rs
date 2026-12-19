@@ -31,9 +31,9 @@ impl TerminalApp {
             input: String::new(),
             history: Vec::new(),
         };
-        app.push_lines("Xdos Terminal 0.2.1 (Rust no_std kernel)");
+        app.push_lines("Xdos Terminal 0.3.0 (Rust no_std kernel)");
         app.push_lines("Type `help` for commands, `apps` or `games` to see what is installed.");
-        app.push_lines("Try: sysinfo, ls, cat readme.txt, snake, pong, 2048");
+        app.push_lines("Try: sysinfo, ls, run hello.exe, cat readme.txt, snake, 2048");
         app.push_lines("");
         app
     }

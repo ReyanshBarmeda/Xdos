@@ -28,10 +28,12 @@ Linux requirements
   `/usr/share/qemu/edk2-x86_64-code.fd` and
   `/usr/share/qemu/edk2-i386-vars.fd`.
 - **Python 3** is optional. The GRUB theme generator
-  (`python3 tools/gen-grub-theme.py`) uses only the standard library
-  (`zlib`, `struct`) to write PNGs, so Pillow is not required. Generated
-  assets are committed under `boot/grub/theme/`, so a normal build does not
-  need Python.
+  (`python3 tools/gen-grub-theme.py`) and the demo PE builder
+  (`python3 tools/make-demo-exe.py`) use only the standard library
+  (`zlib`, `struct`) to write PNGs and the PE32+ file, so Pillow, MinGW and
+  other compilers are not required. Generated assets are committed
+  (`boot/grub/theme/` and `assets/exe/hello.exe`), so a normal kernel build
+  does not need Python.
 
 Build dependencies for the graphical desktop are the same as for the
 kernel: no extra crates, fonts packages or image libraries are used. The
@@ -90,8 +92,10 @@ then delegates ISO creation and QEMU to WSL:
   package and may live in `/usr/share/OVMF/` or `/usr/share/edk2/` instead
   of `/usr/share/qemu/`; adjust the pflash paths accordingly.
 - **Python 3** (optional) on either Windows or WSL for regenerating the
-  GRUB theme. `build-windows.ps1` does not invoke it; it copies the existing
-  `boot/grub/theme/` directory into the ISO staging tree.
+  GRUB theme or rebuilding `assets/exe/hello.exe`. `build-windows.ps1` does
+  not invoke it; it copies the existing `boot/grub/theme/` directory into
+  the ISO staging tree and embeds `hello.exe` into the kernel through
+  `include_bytes!` in `src/vfs/ramfs.rs`.
 
 
 GRUB theme assets and ISO contents
@@ -111,11 +115,23 @@ Regenerate them at any time with:
     python3 tools/gen-grub-theme.py
 
 The generator also draws the version tagline into `background.png`, so run
-it after bumping the version (0.2.1 is the current version). Both `Makefile`
+it after bumping the version (0.3.0 is the current version). Both `Makefile`
 (`make iso`) and `build-windows.ps1 iso` copy `grub.cfg` and
 `boot/grub/theme/` into the ISO tree under `/boot/grub/`. The GRUB
 configuration sets `gfxmode=1024x768x32,1024x768x24,800x600x32,800x600x24,auto`
 and loads `unicode.pf2` for the theme font.
+
+The demo PE32+ executable is built separately with:
+
+    python3 tools/make-demo-exe.py     # writes assets/exe/hello.exe (2,560 bytes)
+
+`hello.exe` is checked into git and embedded into the kernel by
+`src/vfs/ramfs.rs`, so the ISO staging tree needs no extra files. The PE
+builder needs no Windows toolchain: it writes the DOS/PE32+ headers,
+sections, import table and a small hand-assembled x86_64 `.text` stub
+directly. The demo imports `GetStdHandle`, `WriteFile` and `ExitProcess`
+from `KERNEL32.DLL`, is linked at the default x64 image base
+`0x140000000`, and prints a greeting through the Xdos Win64 thunk page.
 
 The kernel Multiboot2 header (`boot/boot.S`) requests a 1024x768 linear
 framebuffer with depth 0 (no colour-depth preference). GRUB therefore
@@ -140,8 +156,8 @@ Tool-specific notes
 - `grub.cfg` embeds a `multiboot2 /boot/xdos.bin` command, while GRUB
   automatically bundles its own core image, fonts and modules via
   `grub-mkrescue`.
-- UEFI test invocation used during 0.2.x development (0.2.0 and 0.2.1; run
-  from the repo root, reusing an imported Alpine WSL distro):
+- UEFI test invocation used during 0.2.x/0.3.0 development (run from the
+  repo root, reusing an imported Alpine WSL distro):
 
       cp /usr/share/qemu/edk2-i386-vars.fd build/ovmf-vars.fd
       qemu-system-x86_64 -machine q35 -m 256M -display none \
@@ -153,6 +169,9 @@ Tool-specific notes
   Use fresh variable-store copies for repeatable UEFI boots. BIOS testing
   uses the simpler `qemu-system-x86_64 -cdrom build/xdos.iso -m 256M
   -serial file:build/serial.log -monitor stdio -no-reboot`.
+- `run hello.exe` from the desktop Terminal prints the PE metadata, exit
+  code and captured output in the Terminal window; on COM1 the program's
+  bytes appear followed by `[xdos] user process exited with code 0`.
 - Building on Windows writes artifacts under `build\` and `target\`; both are
   ignored by git. Release screenshots live under `assets/screenshots/` and
   are tracked.
@@ -190,3 +209,22 @@ Problems after upgrading
   only. If you change those primitives, keep clipping and the `fill_row`
   bounds checks intact; the wallpaper rings and start-menu shadow depend on
   them.
+- **`.exe` files fail to load or trap** - the loader accepts only PE32+
+  (AMD64) console images linked at a page-aligned preferred image base of
+  at least 4 GiB, with no relocations and only `GetStdHandle`, `WriteFile`
+  and `ExitProcess` imported by name from `KERNEL32.DLL`. Errors are
+  reported in the Terminal for missing files, bad DOS/PE headers, wrong
+  machine/subsystem/alignment, unsupported DLL/import/ordinal and images
+  over 32 MiB. Real Windows applications (Chrome, VS Code, etc.) are not
+  supported; use the built-in Files app for file management.
+- **Boot stalls at "3 tasks spawned"** - this was a handoff race in
+  `scheduler::start` (timer interrupts were enabled while publishing the
+  first task). 0.3.0 masks interrupts before that section and keeps them
+  masked through the first switch; make sure the build includes the
+  `scheduler.rs` change and the `sti` in `task_trampoline`.
+- **`syscall` or ring-3 interrupts misbehave** - the GDT user order
+  (`USER_DATA_SELECTOR` `0x2B` at index 5, `USER_CODE_SELECTOR` `0x33` at
+  index 6), `STAR` setup in `src/cpu.rs`, the TSS RSP0 privilege stack in
+  `src/gdt.rs`, and `boot/syscall_entry.S` argument restore must be kept
+  consistent. A wrong order yields a general-protection or page fault on
+  the first `SYSRET` or timer tick from user mode.

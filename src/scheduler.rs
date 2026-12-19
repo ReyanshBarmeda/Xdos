@@ -22,6 +22,11 @@ use crate::sync::Mutex;
 use crate::task::{Task, TaskState};
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
+use core::sync::atomic::{AtomicU64, Ordering};
+
+/// Kernel root page table captured before the first user address space
+/// is activated. Tasks with `cr3 == 0` switch back to this table.
+static KERNEL_CR3: AtomicU64 = AtomicU64::new(0);
 
 struct SchedulerState {
     /// Tasks waiting for a turn. The running task is deliberately not
@@ -97,6 +102,14 @@ pub fn spawn_user_process(proc: Process) -> Result<(), MapError> {
 /// not itself a `Task` the scheduler knows about, so nothing will ever
 /// switch back to it.
 pub unsafe fn start() -> ! {
+    // Keep IRQs masked from before `current` is published until the
+    // switch has actually happened. A timer tick landing after
+    // `current = Some(next)` but before `task::switch` would otherwise
+    // treat the boot stack as `next`'s task stack and corrupt it (or
+    // deadlock on SCHEDULER if it lands inside the lock). The first
+    // task's `task_trampoline` re-enables interrupts with `sti`.
+    crate::cpu::disable_interrupts();
+    KERNEL_CR3.store(crate::cpu::read_cr3() & ADDR_MASK, Ordering::Relaxed);
     let mut discard_rsp: u64 = 0;
 
     let (next_rsp, next_cr3) = {
@@ -199,14 +212,64 @@ pub fn current_process_kind() -> Option<TaskKind> {
 }
 
 fn activate_cr3(cr3: u64) {
-    if cr3 != 0 {
-        unsafe {
-            write_cr3(cr3);
-        }
+    let target = if cr3 != 0 {
+        cr3
     } else {
-        unsafe {
-            write_cr3(crate::cpu::read_cr3() & ADDR_MASK);
+        let saved = KERNEL_CR3.load(Ordering::Relaxed);
+        if saved != 0 {
+            saved
+        } else {
+            crate::cpu::read_cr3() & ADDR_MASK
         }
+    };
+    unsafe {
+        write_cr3(target);
+    }
+}
+
+extern "C" {
+    fn xdos_exit_to_next(next_rsp: u64, target_cr3: u64) -> !;
+}
+
+/// Permanently retire the currently running user task (called from the
+/// exit syscall) and switch to the next ready kernel task. Never returns
+/// to the exiting process. Interrupts must already be disabled (SYSCALL
+/// masks IF via SFMASK). The assembly trampoline moves off the user
+/// stack before restoring the kernel root page table, since the kernel
+/// CR3 does not map the exiting process's stack.
+pub fn exit_current_user() -> ! {
+    crate::cpu::disable_interrupts();
+    let (next_rsp, next_cr3) = {
+        let mut sched = SCHEDULER.lock();
+        let current = sched
+            .current
+            .take()
+            .expect("exit_current_user called without a current task");
+        debug_assert_eq!(current.kind, TaskKind::User);
+        drop(current);
+
+        let next = sched.ready_queue.pop_front();
+        let mut next = match next {
+            Some(task) => task,
+            None => {
+                drop(sched);
+                crate::cpu::halt_loop();
+            }
+        };
+        next.state = TaskState::Running;
+        let rsp = next.saved_rsp();
+        let cr3 = next.cr3;
+        sched.current = Some(next);
+        (rsp, cr3)
+    };
+
+    let target_cr3 = if next_cr3 != 0 {
+        next_cr3
+    } else {
+        KERNEL_CR3.load(Ordering::Relaxed)
+    };
+    unsafe {
+        xdos_exit_to_next(next_rsp, target_cr3);
     }
 }
 

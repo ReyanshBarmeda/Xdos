@@ -350,10 +350,80 @@ unsafe fn next_table(
     }
 
     let frame = allocate_zeroed_frame().ok_or(MapError::OutOfFrames)?;
-    // Intermediate entries are permissive; the final L1 entry is what
-    // actually restricts access.
-    table.entries[index] = frame | PAGE_PRESENT | PAGE_WRITABLE;
+    // Intermediate entries carry U/S too, otherwise ring-3 accesses
+    // would fault even when the leaf PTE has PAGE_USER. Kernel mappings
+    // stay supervisor-only because their leaf entries omit PAGE_USER.
+    table.entries[index] = frame | PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER;
     Ok(PageTable::from_phys(frame))
+}
+
+/// Check that every byte in `[ptr, ptr + len)` is mapped in the current
+/// address space with user-mode permission at every page-table level.
+/// Used by syscall buffer validation instead of hard-coded address ranges.
+pub fn user_range_ok(ptr: u64, len: u64) -> bool {
+    if len == 0 {
+        return true;
+    }
+    if ptr == 0 {
+        return false;
+    }
+    let end = match ptr.checked_add(len - 1) {
+        Some(end) => end,
+        None => return false,
+    };
+    if end < ptr || end >= 0x0000_8000_0000_0000 {
+        return false;
+    }
+
+    let mut page = ptr & !(PAGE_SIZE - 1);
+    let last = end & !(PAGE_SIZE - 1);
+    loop {
+        if !user_page_ok(page) {
+            return false;
+        }
+        if page >= last {
+            return true;
+        }
+        page = match page.checked_add(PAGE_SIZE) {
+            Some(next) => next,
+            None => return false,
+        };
+    }
+}
+
+fn user_page_ok(virt: u64) -> bool {
+    let l4_index = ((virt >> 39) & 0x1FF) as usize;
+    let l3_index = ((virt >> 30) & 0x1FF) as usize;
+    let l2_index = ((virt >> 21) & 0x1FF) as usize;
+    let l1_index = ((virt >> 12) & 0x1FF) as usize;
+    const REQUIRED: u64 = PAGE_PRESENT | PAGE_USER;
+
+    unsafe {
+        let l4 = active_level4_table();
+        let e4 = l4.entries[l4_index];
+        if e4 & REQUIRED != REQUIRED {
+            return false;
+        }
+        let l3 = PageTable::from_phys(e4 & ADDR_MASK);
+        let e3 = l3.entries[l3_index];
+        if e3 & REQUIRED != REQUIRED {
+            return false;
+        }
+        if e3 & PAGE_HUGE != 0 {
+            return true; // 1 GiB user page
+        }
+        let l2 = PageTable::from_phys(e3 & ADDR_MASK);
+        let e2 = l2.entries[l2_index];
+        if e2 & REQUIRED != REQUIRED {
+            return false;
+        }
+        if e2 & PAGE_HUGE != 0 {
+            return true; // 2 MiB user page
+        }
+        let l1 = PageTable::from_phys(e2 & ADDR_MASK);
+        let e1 = l1.entries[l1_index];
+        e1 & REQUIRED == REQUIRED
+    }
 }
 
 /// Translate a virtual address to a physical one by walking the tables.

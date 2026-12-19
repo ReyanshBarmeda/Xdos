@@ -3,6 +3,7 @@
 use crate::address_space::AddressSpace;
 use crate::elf::{load, ElfError};
 use crate::gdt::USER_DATA_SELECTOR;
+use crate::pe::{self, PeError};
 use crate::scheduler;
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -50,6 +51,47 @@ impl Process {
         scheduler::spawn_user_process(proc)?;
         Ok(pid)
     }
+
+    /// Load a PE32+ `.exe` into a fresh address space and schedule it as
+    /// a ring-3 user process. Returns the metadata the shell reports.
+    pub fn spawn_pe(name: &'static str, image: &[u8]) -> Result<PeProcess, PeError> {
+        let aspace = AddressSpace::new().map_err(PeError::Map)?;
+        let loaded = pe::load(&aspace, image)?;
+        let stack_top = aspace.map_user_stack().map_err(PeError::Map)?;
+
+        // Windows x64 functions expect RSP % 16 == 8 on entry, as if a
+        // CALL had just pushed a return address. Seed that slot with 0.
+        let entry_rsp = stack_top - 8;
+        aspace.write_bytes(entry_rsp, &[0u8; 8]);
+
+        let pid = NEXT_PID.fetch_add(1, Ordering::Relaxed);
+        let proc = Process {
+            pid,
+            name,
+            kind: crate::task::TaskKind::User,
+            address_space: aspace,
+            user_entry: loaded.entry,
+            user_stack: entry_rsp,
+        };
+
+        scheduler::spawn_user_process(proc).map_err(PeError::Map)?;
+        Ok(PeProcess {
+            pid,
+            entry: loaded.entry,
+            image_base: loaded.image_base,
+            size_of_image: loaded.size_of_image,
+            imports: loaded.imports,
+        })
+    }
+}
+
+/// Summary of a loaded PE32+ process.
+pub struct PeProcess {
+    pub pid: u64,
+    pub entry: u64,
+    pub image_base: u64,
+    pub size_of_image: u64,
+    pub imports: usize,
 }
 
 pub extern "C" fn user_process_wrapper(proc_ptr: u64) -> ! {

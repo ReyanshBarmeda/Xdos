@@ -26,6 +26,7 @@ pub mod memory;
 pub mod mouse;
 pub mod net;
 pub mod pci;
+pub mod pe;
 pub mod pic;
 pub mod pit;
 pub mod process;
@@ -39,6 +40,7 @@ pub mod task;
 pub mod userland;
 pub mod vga_buffer;
 pub mod vfs;
+pub mod win32;
 
 use alloc::vec::Vec;
 use core::panic::PanicInfo;

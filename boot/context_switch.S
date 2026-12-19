@@ -52,6 +52,40 @@ context_switch:
 
     ret                    # jumps to whatever return address is now on top
 
+.global xdos_exit_to_next
+
+# void xdos_exit_to_next(uint64_t next_rsp, uint64_t target_cr3)
+#
+# Called from the exit syscall while still running on the exiting user
+# process's stack with that process's CR3 loaded. We cannot switch back
+# to the kernel CR3 while on the user stack because the kernel root
+# table does not map it (the next RET would page-fault). Move to a
+# small static stack that exists in both address spaces first, load the
+# target CR3, then switch onto the next task's saved kernel stack.
+# Never returns to the exiting process.
+xdos_exit_to_next:
+    mov rax, rdi                 # next_rsp
+    lea rsp, [rip + exit_stack_top]
+    mov cr3, rsi                 # target_cr3
+    lea rdi, [rip + exit_discard_rsp]
+    mov rsi, rax
+    call context_switch
+1:
+    cli
+    hlt
+    jmp 1b
+
+.section .bss
+.balign 16
+exit_stack_bottom:
+    .skip 4096
+exit_stack_top:
+exit_discard_rsp:
+    .skip 8
+
+.section .text
+.code64
+
 .global task_trampoline
 task_trampoline:
     # See the file-level comment: nothing else will ever re-enable

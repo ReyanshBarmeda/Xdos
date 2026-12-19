@@ -5,7 +5,7 @@ use crate::apps::AppId;
 use alloc::string::String;
 use core::fmt::Write;
 
-pub const VERSION: &str = "0.2.1";
+pub const VERSION: &str = "0.3.0";
 
 pub struct ShellOutput {
     pub text: String,
@@ -35,7 +35,7 @@ pub fn execute(line: &str) -> ShellOutput {
 
     if cmd.eq_ignore_ascii_case("help") {
         return ShellOutput::text(String::from(
-            "Xdos shell commands:\n  help           show this help\n  apps           list applications\n  games          list games\n  run <name>     launch an app or game in a window\n  ls             list files\n  cat <file>     print a file\n  echo <text>    print text\n  clear          clear the terminal\n  sysinfo        kernel, memory and display info\n  uname          identify the kernel\n  uptime         time since boot\n  mem            physical memory statistics\n  ticks          PIT tick counter\n  logo           print the Xdos banner\n  version        print the Xdos version\n\nApps and games can also be launched by typing their name directly.",
+            "Xdos shell commands:\n  help           show this help\n  apps           list applications\n  games          list games\n  run <name>     launch an app or game in a window\n  run <file.exe> load and run a PE32+ executable (e.g. hello.exe)\n  ls             list files\n  cat <file>     print a file\n  echo <text>    print text\n  clear          clear the terminal\n  sysinfo        kernel, memory and display info\n  uname          identify the kernel\n  uptime         time since boot\n  mem            physical memory statistics\n  ticks          PIT tick counter\n  logo           print the Xdos banner\n  version        print the Xdos version\n\nApps and games can also be launched by typing their name directly.",
         ));
     }
     if cmd.eq_ignore_ascii_case("apps") || cmd.eq_ignore_ascii_case("games") {
@@ -54,15 +54,23 @@ pub fn execute(line: &str) -> ShellOutput {
     }
     if cmd.eq_ignore_ascii_case("run") {
         if rest.is_empty() {
-            return ShellOutput::text(String::from("usage: run <name>  (try `apps` or `games`)"));
+            return ShellOutput::text(String::from(
+                "usage: run <name> | run <file.exe>  (try `apps`, `games` or `ls`)",
+            ));
+        }
+        if rest.to_ascii_lowercase().ends_with(".exe") {
+            return run_pe(rest);
         }
         return match AppId::from_name(rest) {
             Some(id) => launch_output(id),
             None => ShellOutput::text(alloc::format!(
-                "run: unknown app `{}` (try `apps` or `games`)",
+                "run: unknown app `{}` (try `apps` or `games`, or `run <file.exe>`)",
                 rest
             )),
         };
+    }
+    if rest.is_empty() && cmd.len() > 4 && cmd.to_ascii_lowercase().ends_with(".exe") {
+        return run_pe(cmd);
     }
     if let Some(id) = AppId::from_name(cmd) {
         return launch_output(id);
@@ -182,6 +190,50 @@ fn launch_output(id: AppId) -> ShellOutput {
         text: alloc::format!("Launching {}...", id.title()),
         clear: false,
         launch: Some(id),
+    }
+}
+
+/// Load a PE32+ `.exe` from ramfs, run it as a ring-3 process, and wait
+/// for its console output. User processes are non-preemptive today, so
+/// the desktop sleeps in `hlt` until the program calls ExitProcess.
+fn run_pe(name: &str) -> ShellOutput {
+    let path = crate::vfs::normalize_path(name);
+    let Some(image) = crate::vfs::read_file(&path) else {
+        return ShellOutput::text(alloc::format!(
+            "run: {}: no such file (try `ls`)",
+            path
+        ));
+    };
+    crate::win32::reset();
+    match crate::process::Process::spawn_pe("pe-exe", &image) {
+        Ok(info) => {
+            let mut out = alloc::format!(
+                "PE32+ {}: image 0x{:X} ({} KiB), entry 0x{:X}, {} import(s), pid {}\n",
+                name,
+                info.image_base,
+                (info.size_of_image + 1023) / 1024,
+                info.entry,
+                info.imports,
+                info.pid
+            );
+            while !crate::win32::done() {
+                crate::cpu::hlt();
+            }
+            out.push_str(&alloc::format!(
+                "process exited with code {}\n",
+                crate::win32::exit_code()
+            ));
+            let text = crate::win32::take_output();
+            if !text.is_empty() {
+                out.push_str("--- program output ---\n");
+                out.push_str(&text);
+                if !text.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+            ShellOutput::text(out)
+        }
+        Err(e) => ShellOutput::text(alloc::format!("run: {}: {}", path, e)),
     }
 }
 

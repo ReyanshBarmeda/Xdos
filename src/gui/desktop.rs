@@ -483,7 +483,7 @@ fn draw_wallpaper(c: &Canvas, w: i32, h: i32) {
         mix(base, rgb(8, 16, 32), 96),
     );
     let label_col = mix(base, rgb(148, 163, 184), 124);
-    c.text_centered(wx + logo_size / 2, wy + logo_size + 14, "Xdos 0.2.1", label_col, 2);
+    c.text_centered(wx + logo_size / 2, wy + logo_size + 14, "Xdos 0.3.0", label_col, 2);
     c.text_centered(
         wx + logo_size / 2,
         wy + logo_size + 48,
@@ -667,7 +667,7 @@ fn draw_start_menu(c: &Canvas, mx: i32, my: i32) {
     let hx = menu.x + 12;
     let hy = menu.y + 8;
     draw_logo(c, hx, hy, 26, rgb(56, 189, 248), rgb(12, 27, 48));
-    c.text(hx + 34, menu.y + 7, "Xdos 0.2.1", rgb(240, 246, 255), 1);
+    c.text(hx + 34, menu.y + 7, "Xdos 0.3.0", rgb(240, 246, 255), 1);
     c.text(hx + 34, menu.y + 23, "Applications & Games", rgb(125, 145, 170), 1);
     c.hline(menu.x + 1, menu.y + MENU_HEADER_H - 1, menu.w - 2, rgb(30, 52, 84));
 

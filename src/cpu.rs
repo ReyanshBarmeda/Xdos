@@ -186,9 +186,24 @@ pub unsafe fn load_tss(selector: u16) {
 /// Reload CS. In 64-bit mode there is no far jump with an immediate
 /// operand, so the canonical trick is to push the new selector and a
 /// return address, then `retfq` into it.
+const MSR_EFER: u32 = 0xC000_0080;
 const MSR_STAR: u32 = 0xC000_0081;
 const MSR_LSTAR: u32 = 0xC000_0082;
 const MSR_SFMASK: u32 = 0xC000_0084;
+
+#[inline]
+unsafe fn rdmsr(msr: u32) -> u64 {
+    let low: u32;
+    let high: u32;
+    asm!(
+        "rdmsr",
+        in("ecx") msr,
+        out("eax") low,
+        out("edx") high,
+        options(nostack, preserves_flags),
+    );
+    (u64::from(high) << 32) | u64::from(low)
+}
 
 #[inline]
 unsafe fn wrmsr(msr: u32, value: u64) {
@@ -204,19 +219,27 @@ unsafe fn wrmsr(msr: u32, value: u64) {
 }
 
 /// Configure SYSCALL/SYSRET targets for userland (`syscall` instruction).
+///
+/// GDT layout: kernel CS 0x08, user data 0x2B, user code 0x33.
+/// SYSCALL derives CS/SS from STAR[47:32] (kernel CS) and SYSRET derives
+/// CS = STAR[63:48]+16 / SS = STAR[63:48]+8. With user data at 0x28 and
+/// user code at 0x30, the SYSRET base (0x28-8) yields 0x33:0x2B.
 pub unsafe fn init_syscall_msrs(
     entry: u64,
     kernel_cs: u16,
     user_code: u16,
     user_data: u16,
 ) {
-    let _ = user_data;
-    // STAR: kernel CS at 63:48; user CS base (cleared RPL) at 47:32 for SYSRET.
-    let star = (u64::from(kernel_cs) << 48) | (u64::from(user_code & !3) << 32);
+    let _ = user_code;
+    let sysret_base = u64::from(user_data & !3).saturating_sub(8);
+    let star = (sysret_base << 48) | (u64::from(kernel_cs) << 32);
     wrmsr(MSR_STAR, star);
     wrmsr(MSR_LSTAR, entry);
     // Mask IF on syscall entry so critical sections stay predictable.
     wrmsr(MSR_SFMASK, 1 << 9);
+    // Enable SYSCALL/SYSRET in long mode (EFER.SCE, bit 0).
+    let efer = rdmsr(MSR_EFER);
+    wrmsr(MSR_EFER, efer | 1);
 }
 
 #[inline]
