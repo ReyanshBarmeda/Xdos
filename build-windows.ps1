@@ -82,6 +82,9 @@ cd "$(ConvertTo-WslPath)"
 mkdir -p build/isofiles/boot/grub
 cp build/xdos.bin build/isofiles/boot/xdos.bin
 cp grub.cfg build/isofiles/boot/grub/grub.cfg
+rm -rf build/isofiles/boot/grub/theme
+cp -r boot/grub/theme build/isofiles/boot/grub/theme
+# grub-mkrescue bundles /boot/grub/fonts/unicode.pf2 automatically.
 grub-mkrescue -o build/xdos.iso build/isofiles >/dev/null 2>&1
 ls -l build/xdos.iso
 "@

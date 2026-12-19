@@ -10,6 +10,7 @@ extern crate alloc;
 
 pub mod address_space;
 pub mod allocator;
+pub mod apps;
 pub mod boot_info;
 pub mod cpu;
 pub mod driver;
@@ -31,6 +32,7 @@ pub mod process;
 pub mod scheduler;
 pub mod security;
 pub mod serial;
+pub mod shell;
 pub mod sync;
 pub mod syscall;
 pub mod task;
@@ -156,7 +158,16 @@ pub extern "C" fn kernel_main(multiboot_info_addr: u64) -> ! {
     // their interleaved serial output is the proof the scheduler is
     // actually switching between them, not just running one to
     // completion.
-    scheduler::spawn("shell", shell_task, 0).expect("failed to spawn shell task");
+    // Boot a graphical desktop when GRUB handed us a drawable linear
+    // framebuffer; fall back to the line-oriented text shell otherwise
+    // (plain VGA text mode or an exotic pixel format).
+    if framebuffer::usable() {
+        gui::boot_splash();
+        scheduler::spawn("desktop", gui::desktop_task, 0)
+            .expect("failed to spawn desktop task");
+    } else {
+        scheduler::spawn("shell", shell_task, 0).expect("failed to spawn shell task");
+    }
     scheduler::spawn("counter-A", counter_task, b'A' as u64).expect("failed to spawn counter-A");
     scheduler::spawn("counter-B", counter_task, b'B' as u64).expect("failed to spawn counter-B");
 
@@ -168,25 +179,59 @@ pub extern "C" fn kernel_main(multiboot_info_addr: u64) -> ! {
     unsafe { scheduler::start() }
 }
 
-/// The interactive task: echoes keystrokes to the VGA screen. This is
-/// what used to be kernel_main's own final loop before it became a
-/// proper task.
+/// Fallback text-mode shell, used when no usable linear framebuffer was
+/// provided by the bootloader. The graphical desktop normally takes over
+/// the screen instead of this task.
 extern "C" fn shell_task(_arg: u64) -> ! {
     println!();
-    println!("Xdos ready. Type something:");
+    println!(
+        "Xdos {} text console (no drawable linear framebuffer)",
+        shell::VERSION
+    );
+    println!("Type `help` for commands.");
     println!();
 
+    let mut line = alloc::string::String::new();
+    print!("xdos> ");
     loop {
         mouse::poll();
-        let mut typed = false;
-        while let Some(ch) = keyboard::pop_char() {
-            print!("{}", ch as char);
-            typed = true;
-        }
-        if typed {
-            gui::refresh_cursor();
-        } else {
-            gui::redraw_cursor();
+        while let Some(key) = keyboard::pop_key() {
+            match key {
+                keyboard::Key::Char(ch) if (0x20..=0x7e).contains(&ch) => {
+                    line.push(ch as char);
+                    print!("{}", ch as char);
+                }
+                keyboard::Key::Char(b'\n') | keyboard::Key::Enter => {
+                    println!();
+                    let out = shell::execute(&line);
+                    line.clear();
+                    if out.clear {
+                        cpu::without_interrupts(|| {
+                            let mut writer = vga_buffer::WRITER.lock();
+                            writer.clear_screen();
+                        });
+                    }
+                    if let Some(id) = out.launch {
+                        println!(
+                            "[gui] {} needs the graphical desktop (framebuffer not available)",
+                            id.title()
+                        );
+                    }
+                    if !out.text.is_empty() {
+                        print!("{}", out.text);
+                        if !out.text.ends_with('\n') {
+                            println!();
+                        }
+                    }
+                    print!("xdos> ");
+                }
+                keyboard::Key::Backspace => {
+                    if line.pop().is_some() {
+                        print!("\x08");
+                    }
+                }
+                _ => {}
+            }
         }
         cpu::hlt();
     }

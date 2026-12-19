@@ -81,8 +81,10 @@ impl Writer {
         self.cells[index] = [byte, color];
         self.write_hw_at(row, col, byte, color);
         // Mirror the cell into the graphical framebuffer when GRUB gave
-        // us one; no-op in plain VGA text mode.
-        crate::framebuffer::console_cell(col, row, byte, color);
+        // us one and the desktop hasn't taken over the screen yet.
+        if crate::framebuffer::console_mirror_enabled() {
+            crate::framebuffer::console_cell(col, row, byte, color);
+        }
     }
 
     /// Write one cell to the hardware VGA text aperture at 0xb8000.
@@ -145,9 +147,10 @@ impl Writer {
             *cell = [b' ', self.color];
         }
 
-        if crate::framebuffer::info().is_none() {
-            // Plain VGA text mode: the hardware buffer is the display,
-            // so shift it explicitly.
+        let has_fb = crate::framebuffer::usable();
+        if !has_fb {
+            // Plain VGA text mode (or an undrawable framebuffer): the
+            // hardware buffer is the display, so shift it explicitly.
             for row in 1..BUFFER_HEIGHT {
                 for col in 0..BUFFER_WIDTH {
                     let offset = (row * BUFFER_WIDTH + col) * 2;
@@ -169,6 +172,9 @@ impl Writer {
         // Graphics mode: blit the rendered console pixels up one cell row
         // in one overlapping copy instead of re-rendering all 2000 cells,
         // then draw the new blank bottom row.
+        if !crate::framebuffer::console_mirror_enabled() {
+            return;
+        }
         crate::framebuffer::scroll_console_up();
         let row = BUFFER_HEIGHT - 1;
         for col in 0..BUFFER_WIDTH {
@@ -196,6 +202,9 @@ pub static WRITER: Mutex<Writer> = Mutex::new(Writer::new());
 /// Called once when the framebuffer comes up so text printed earlier in
 /// boot is not lost.
 pub fn repaint() {
+    if !crate::framebuffer::console_mirror_enabled() {
+        return;
+    }
     without_interrupts(|| {
         let writer = WRITER.lock();
         for row in 0..BUFFER_HEIGHT {

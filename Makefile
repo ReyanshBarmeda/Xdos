@@ -39,6 +39,8 @@ iso: kernel
 	mkdir -p $(BUILD)/isofiles/boot/grub
 	cp $(KERNEL) $(BUILD)/isofiles/boot/xdos.bin
 	cp grub.cfg $(BUILD)/isofiles/boot/grub/grub.cfg
+	rm -rf $(BUILD)/isofiles/boot/grub/theme
+	cp -r boot/grub/theme $(BUILD)/isofiles/boot/grub/theme
 	grub-mkrescue -o $(ISO) $(BUILD)/isofiles 2> /dev/null
 
 # Serial output appears in your terminal; VGA output in the QEMU window.

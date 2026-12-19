@@ -20,8 +20,8 @@ header_start:
     .word 5
     .word 0
     .long 20
-    .long 0
-    .long 0
+    .long 1024
+    .long 768
     .long 0
 
     # Multiboot2 tags must start on an 8-byte boundary; the 20-byte

@@ -1,0 +1,50 @@
+title-text: ""
+desktop-image: "background.png"
+desktop-color: "#070c19"
+desktop-image-scale-method: "stretch"
+terminal-font: "Unifont Regular 16"
+terminal-box: "terminal_box_*.png"
+terminal-left: "6%"
+terminal-top: "8%"
+terminal-width: "88%"
+terminal-height: "84%"
+terminal-border: "2"
+
++ boot_menu {
+    left = 22%
+    top = 39%
+    width = 56%
+    height = 36%
+    item_font = "Unifont Regular 16"
+    item_color = "#cbd5e1"
+    selected_item_color = "#f8fafc"
+    item_height = 32
+    item_padding = 10
+    item_spacing = 14
+    menu_pixmap_style = "menu_*.png"
+    selected_item_pixmap_style = "select_*.png"
+}
+
++ progress_bar {
+    id = "__timeout__"
+    left = 22%
+    top = 78%
+    width = 56%
+    height = 18
+    font = "Unifont Regular 16"
+    text_color = "#e2e8f0"
+    fg_color = "#38bdf8"
+    bg_color = "#12233c"
+    border_color = "#2b4a72"
+    text = "Booting Xdos in %d seconds"
+}
+
++ label {
+    top = 82%
+    left = 22%
+    width = 56%
+    align = "center"
+    font = "Unifont Regular 16"
+    color = "#64748b"
+    text = "Use the arrow keys to choose  |  Enter to boot"
+}

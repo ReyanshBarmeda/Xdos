@@ -71,6 +71,20 @@ impl Vfs {
     pub fn write_file(&mut self, path: &str, data: Vec<u8>) {
         self.files.insert(String::from(path), data);
     }
+
+    /// Sorted list of `(path, size)` pairs for the filesystem browser
+    /// and shell `ls` command.
+    pub fn list(&self) -> Vec<(String, usize)> {
+        self.files
+            .iter()
+            .map(|(path, data)| (path.clone(), data.len()))
+            .collect()
+    }
+
+    /// Read a whole file by path without opening a descriptor.
+    pub fn read_file(&self, path: &str) -> Option<Vec<u8>> {
+        self.files.get(path).cloned()
+    }
 }
 
 static VFS: Mutex<Vfs> = Mutex::new(Vfs::new());
@@ -90,4 +104,32 @@ pub fn close(fd: u32) -> Result<(), i64> {
 
 pub fn read(fd: u32, buf: &mut [u8]) -> Result<usize, i64> {
     VFS.lock().read(fd, buf)
+}
+
+/// List every file as `(path, size_bytes)`.
+pub fn list() -> Vec<(String, usize)> {
+    VFS.lock().list()
+}
+
+/// Read a complete file by path (convenience for kernel apps).
+pub fn read_file(path: &str) -> Option<Vec<u8>> {
+    VFS.lock().read_file(path)
+}
+
+/// Create or replace a file in the ramfs.
+pub fn write_file(path: &str, data: &[u8]) {
+    VFS.lock().write_file(path, data.to_vec());
+}
+
+/// Normalise a user-supplied path to the rooted form used by ramfs
+/// (e.g. `readme.txt` -> `/readme.txt`).
+pub fn normalize_path(path: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.starts_with('/') {
+        String::from(trimmed)
+    } else {
+        let mut s = String::from("/");
+        s.push_str(trimmed);
+        s
+    }
 }

@@ -2,6 +2,9 @@
 
 use crate::cpu::{inl, outl};
 use crate::println;
+use core::sync::atomic::{AtomicUsize, Ordering};
+
+static DEVICE_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 const CONFIG_ADDRESS: u16 = 0xCF8;
 const CONFIG_DATA: u16 = 0xCFC;
@@ -73,6 +76,7 @@ pub fn scan() -> alloc::vec::Vec<PciDevice> {
 
 pub fn init() -> alloc::vec::Vec<PciDevice> {
     let devices = scan();
+    DEVICE_COUNT.store(devices.len(), Ordering::Relaxed);
     println!("[ ok ] PCI: {} device(s)", devices.len());
     for d in &devices {
         println!(
@@ -87,4 +91,9 @@ pub fn init() -> alloc::vec::Vec<PciDevice> {
         );
     }
     devices
+}
+
+/// Number of PCI functions found during the boot scan.
+pub fn device_count() -> usize {
+    DEVICE_COUNT.load(Ordering::Relaxed)
 }

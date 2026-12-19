@@ -7,6 +7,14 @@ pub struct FramebufferInfo {
     pub width: u32,
     pub height: u32,
     pub bpp: u8,
+    /// Multiboot2 framebuffer type: 1 = direct RGB, 2 = EGA text.
+    pub fb_type: u8,
+    pub red_pos: u8,
+    pub red_size: u8,
+    pub green_pos: u8,
+    pub green_size: u8,
+    pub blue_pos: u8,
+    pub blue_size: u8,
 }
 
 const TAG_END: u32 = 0;
@@ -60,13 +68,59 @@ pub unsafe fn init(info_addr: u64) -> BootInfo {
                     let width = *((tag_addr + 20) as *const u32);
                     let height = *((tag_addr + 24) as *const u32);
                     let bpp = *((tag_addr + 28) as *const u8);
-                    if addr != 0 && width > 0 && height > 0 && bpp >= 8 {
+                    let fb_type = *((tag_addr + 29) as *const u8);
+
+                    // Defaults used when the tag is too short to carry the
+                    // colour layout, or reports all-zero fields.
+                    let (mut red_pos, mut red_size) = match bpp {
+                        16 => (11, 5),
+                        24 | 32 => (16, 8),
+                        _ => (0, 0),
+                    };
+                    let (mut green_pos, mut green_size) = match bpp {
+                        16 => (5, 6),
+                        24 | 32 => (8, 8),
+                        _ => (0, 0),
+                    };
+                    let (mut blue_pos, mut blue_size) = match bpp {
+                        16 => (0, 5),
+                        24 | 32 => (0, 8),
+                        _ => (0, 0),
+                    };
+
+                    if tag_size >= 38 && fb_type == 1 {
+                        let rp = *((tag_addr + 32) as *const u8);
+                        let rs = *((tag_addr + 33) as *const u8);
+                        let gp = *((tag_addr + 34) as *const u8);
+                        let gs = *((tag_addr + 35) as *const u8);
+                        let bp = *((tag_addr + 36) as *const u8);
+                        let bs = *((tag_addr + 37) as *const u8);
+                        if rs != 0 && gs != 0 && bs != 0 {
+                            red_pos = rp;
+                            red_size = rs;
+                            green_pos = gp;
+                            green_size = gs;
+                            blue_pos = bp;
+                            blue_size = bs;
+                        }
+                    }
+
+                    // EGA text mode (type 2) or anything that isn't a linear
+                    // RGB framebuffer is not usable by the graphics layer.
+                    if addr != 0 && width > 0 && height > 0 && bpp >= 8 && fb_type != 2 {
                         info.framebuffer = Some(FramebufferInfo {
                             addr,
                             pitch,
                             width,
                             height,
                             bpp,
+                            fb_type,
+                            red_pos,
+                            red_size,
+                            green_pos,
+                            green_size,
+                            blue_pos,
+                            blue_size,
                         });
                     }
                 }
