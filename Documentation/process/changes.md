@@ -115,7 +115,7 @@ Regenerate them at any time with:
     python3 tools/gen-grub-theme.py
 
 The generator also draws the version tagline into `background.png`, so run
-it after bumping the version (0.3.0 is the current version). Both `Makefile`
+it after bumping the version (0.3.1 is the current version). Both `Makefile`
 (`make iso`) and `build-windows.ps1 iso` copy `grub.cfg` and
 `boot/grub/theme/` into the ISO tree under `/boot/grub/`. The GRUB
 configuration sets `gfxmode=1024x768x32,1024x768x24,800x600x32,800x600x24,auto`
@@ -156,7 +156,7 @@ Tool-specific notes
 - `grub.cfg` embeds a `multiboot2 /boot/xdos.bin` command, while GRUB
   automatically bundles its own core image, fonts and modules via
   `grub-mkrescue`.
-- UEFI test invocation used during 0.2.x/0.3.0 development (run from the
+- UEFI test invocation used during 0.2.x/0.3.x development (run from the
   repo root, reusing an imported Alpine WSL distro):
 
       cp /usr/share/qemu/edk2-i386-vars.fd build/ovmf-vars.fd

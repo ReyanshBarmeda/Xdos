@@ -153,7 +153,7 @@ fn draw_splash(fb: &Fb, pct: u32) {
     c.text_centered(
         cx,
         tag_y,
-        "x86_64  |  Rust no_std  |  Version 0.3.0",
+        "x86_64  |  Rust no_std  |  Version 0.3.1",
         rgb(125, 211, 252),
         1,
     );

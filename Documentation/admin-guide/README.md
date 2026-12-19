@@ -1,17 +1,21 @@
-Xdos kernel: getting started
-============================
+Xdos: getting started
+=====================
 
-Xdos is a from-scratch x86_64 kernel. Hand-written assembly takes the CPU
-from the 32-bit protected mode a Multiboot2 loader hands you, through page
-table setup, into 64-bit long mode, then calls into a `no_std` Rust kernel
-that owns everything from there.
+Xdos is an independent, from-scratch x86_64 operating system. Hand-written
+assembly takes the CPU from the 32-bit protected mode a Multiboot2 loader
+hands it, through page table setup, into 64-bit long mode, then calls into
+a `no_std` Rust kernel that owns everything from there.
+
+Xdos is developed as a real operating system, not a hobby or toy project:
+releases are versioned, built from tagged commits, tested under BIOS and
+UEFI firmware, and documented with checksums and problem/fix notes.
 
 No `bootloader` crate, no `bootimage`, and zero crates.io dependencies: the
 spinlock, VGA driver, serial driver, IDT, GDT, PIC, PIT, keyboard, mouse,
 frame allocator, page mapper, heap, VFS, shell, GUI toolkit, applications,
-a minimal PE32+ `.exe` loader and a tiny ring-3 user mode are all here in
-readable form. GRUB does the Multiboot2 loading and draws a branded Xdos
-boot menu; the assembly and linker script do the rest.
+a PE32+ `.exe` loader and a ring-3 user mode are all here in readable form.
+GRUB does the Multiboot2 loading and draws a branded Xdos boot menu; the
+assembly and linker script do the rest.
 
 On boot the kernel runs a self-test (breakpoint exception, heap
 alloc/free/realloc, page translation, timer tick check), prints the PCI
@@ -29,7 +33,7 @@ Boot flow
 
 1. GRUB2 loads the themed menu from `grub.cfg` and `boot/grub/theme/`
    (1024x768 styled background, framed menu, countdown bar, Graphical
-   Desktop / Reboot / Shut Down entries, current menu label *Xdos OS 0.3.0 -
+   Desktop / Reboot / Shut Down entries, current menu label *Xdos OS 0.3.1 -
    Graphical Desktop*). The menu times out after 5 seconds.
 2. GRUB loads `/boot/xdos.bin` as a Multiboot2 image. The kernel header asks
    for a 1024x768 framebuffer with no fixed colour depth; GRUB selects the
@@ -173,16 +177,20 @@ Download the latest ISO from the releases page:
 
     https://github.com/ReyanshBarmeda/Xdos/releases
 
-The current release is **v0.3.0** (`xdos-v0.3.0.iso`), a feature release on
-top of v0.2.1 that adds the PE32+ `.exe` loader, Win64 API thunks, demo
-`hello.exe`, shell `run <file.exe>`, and the required ring-3 / scheduler /
-syscall fixes. Release **v0.2.1** was the previous fixed patch (faster
-circle/shadow rendering); **v0.2.0** was the first fixed release; **v0.1.0**
-is marked FAILED (unbootable in VirtualBox) and should not be used.
+The current release is **v0.3.1** (`xdos-v0.3.1.iso`), a positioning and
+branding patch on top of v0.3.0. It removes every "hobby kernel"/"hobby OS"
+description from the product, docs and project metadata and refreshes
+0.3.1 version strings, theme and screenshots. Release **v0.3.0** was the
+previous feature release that added the PE32+ `.exe` loader, Win64 API
+thunks, demo `hello.exe`, shell `run <file.exe>`, and the required ring-3 /
+scheduler / syscall fixes. Release **v0.2.1** was the previous fixed patch
+(faster circle/shadow rendering); **v0.2.0** was the first fixed release;
+**v0.1.0** is marked FAILED (unbootable in VirtualBox) and should not be
+used.
 
 Boot in QEMU (BIOS/VBE)::
 
-    qemu-system-x86_64 -cdrom xdos-v0.3.0.iso -m 256M
+    qemu-system-x86_64 -cdrom xdos-v0.3.1.iso -m 256M
 
 Add `-serial stdio` to mirror COM1 output to your terminal.
 
@@ -192,9 +200,9 @@ Boot in QEMU with UEFI (OVMF) using q35 and pflash firmware::
     qemu-system-x86_64 -machine q35 -m 256M \
         -drive if=pflash,format=raw,readonly=on,file=/usr/share/qemu/edk2-x86_64-code.fd \
         -drive if=pflash,format=raw,file=ovmf-vars.fd \
-        -cdrom xdos-v0.3.0.iso -net none
+        -cdrom xdos-v0.3.1.iso -net none
 
-Boot in VirtualBox (BIOS): create a 64-bit VM, attach `xdos-v0.3.0.iso` to
+Boot in VirtualBox (BIOS): create a 64-bit VM, attach `xdos-v0.3.1.iso` to
 the optical drive, and start it. The image asks for a standard VBE/GOP mode
 and handles 16, 24 and 32 bpp direct-RGB framebuffers, including the 24 bpp
 modes VirtualBox exposes. Enable the VM's PS/2 mouse (the default) for
@@ -212,7 +220,8 @@ Using the desktop
 - **Start menu apps**: Terminal runs the shell; Files browses the ramfs and
   previews files (including `hello.exe`, 2,560 bytes); Notepad edits and
   saves `/notes.txt`; Calculator supports mouse and keyboard input; About
-  shows version, display and system info.
+  shows version, display and system info along with the statement "An
+  independent x86_64 operating system with zero crates.io dependencies."
 - **Games**: Snake (arrows/WASD), Pong (mouse moves paddle; click or keys
   serve), Tic-Tac-Toe (click a cell or press 1-9; `R` restarts; minimax
   CPU), 2048 (arrows/WASD to slide; `R` / New Game button restarts).
@@ -234,44 +243,47 @@ KVM or on real hardware.
 Verification status
 -------------------
 
-Verified for **v0.3.0** in QEMU with `rustc 1.102.0-nightly (09a4ad6b6 2026-12-16)`:
+Verified for **v0.3.1** in QEMU with `rustc 1.102.0-nightly (09a4ad6b6 2026-12-16)`:
 
 - The kernel library builds warning-free (`cargo -Zjson-target-spec build
   --release`), links with `boot/linker.ld`, and produces a bootable ISO with
   `grub-mkrescue`.
 - **QEMU BIOS (i440FX + VGA VBE)**: GRUB theme menu renders at 1024x768
-  with the 0.3.0 label; kernel boots with `framebuffer 1024x768 @
-  0xfd000000 pitch 3072 bpp 24`. Boot splash, desktop (0.3.0 watermark),
-  start menu, Terminal, Files, Notepad, Calculator, 2048, Tic-Tac-Toe,
-  window manager, taskbar focus and clock were checked with QEMU
-  screenshots. `run hello.exe` shows the PE metadata
-  (`0x140000000`, 16 KiB, entry `0x140001000`, 3 imports, pid 2), exit code
-  0 and the `Hello from a PE32+ Windows executable running on Xdos!`
-  output. `run missing.exe` reports `no such file`; a second `run hello.exe`
+  with the 0.3.1 label and tagline; kernel boots with `framebuffer 1024x768
+  @ 0xfd000000 pitch 3072 bpp 24`. Boot splash, desktop (0.3.1 watermark),
+  start menu (0.3.1 header), Terminal, Files, Notepad, Calculator, About,
+  2048, Tic-Tac-Toe, window manager, taskbar focus and clock were checked
+  with QEMU screenshots. About Xdos shows "An independent x86_64 operating
+  system with zero crates.io dependencies." with the text fully inside the
+  window. Terminal shows `Xdos Terminal 0.3.1`, `cat motd.txt` prints
+  `Xdos 0.3.1` / `Welcome to the Xdos desktop.`, `cat readme.txt` shows the
+  independent-OS introduction, `version` prints `Xdos 0.3.1`, and
+  `run hello.exe` shows the PE metadata (`0x140000000`, 16 KiB, entry
+  `0x140001000`, 3 imports, pid 2), exit code 0 and the `Hello from a PE32+
+  Windows executable running on Xdos!` output. `run missing.exe` reports
+  `/missing.exe: no such file (try 'ls')`; a second `run hello.exe` run
   succeeds as pid 3; the desktop and apps remain usable after the user task
-  exits. The serial log contains the hello output,
-  `[xdos] user process exited with code 0`, continued counter ticks and no
-  panic.
-- **QEMU UEFI (q35 + OVMF)**: GRUB theme menu (0.3.0); kernel boots via
-  GOP with `framebuffer 1024x768 @ 0x80000000 pitch 3072 bpp 24`; desktop
-  renders and `run hello.exe` in Terminal produces the same output and exit
-  code 0 with a clean serial log.
-- Boot log reaches the scheduler after `scheduler::start` now masks
-  interrupts across the handoff; repeated BIOS and UEFI boots were clean.
-  The two counter tasks interleave on serial; the self-test passes
-  (breakpoint exception, heap alloc/free/realloc, page translation, PIT
-  timer ticking).
+  exits. The serial log contains both hello outputs, two `[xdos] user
+  process exited with code 0` lines, continued counter ticks and no panic.
+- **QEMU UEFI (q35 + OVMF)**: kernel boots via GOP with `framebuffer
+  1024x768 @ 0x80000000 pitch 3072 bpp 24`; desktop (0.3.1 watermark)
+  renders; Terminal shows the 0.3.1 banner, `cat motd.txt` prints 0.3.1 and
+  `run hello.exe` produces the same output and exit code 0 with a clean
+  serial log.
+- The v0.3.0 `scheduler::start` interrupt-masking handoff fix remains in
+  place; the v0.3.1 BIOS and UEFI boots reached the scheduler and ran
+  cleanly.
 - **VirtualBox**: not available in the build/test environment, so VirtualBox
-  was not executed directly. The v0.1.0 failure is addressed by using a
-  standard GRUB2 setup, leaving colour depth to the firmware, and adding
-  16/24/32 bpp support. Report any remaining VirtualBox issue with your VM
+  was not executed directly. Report any VirtualBox issue with your VM
   settings and serial log (`-serial file:serial.log` equivalent/com1 log).
-- The v0.3.0 release ISO passes the same boot test and its SHA-256 matches
-  the GitHub asset digest recorded in `RELEASE.md`.
+- The v0.3.1 release ISO passes the boot tests and its SHA-256 matches the
+  GitHub asset digest recorded in `RELEASE.md`.
 
-The **v0.2.1** ISO was the previous fixed patch (faster circle/shadow
-rendering, 0.2.1 branding). The **v0.2.0** ISO was the first fixed release
-(same desktop and apps, slower redraws under emulation, older 0.2.0
-labels). The previous **v0.1.0** ISO is marked as failed: it was unbootable
-in VirtualBox and lacked visible boot branding and a desktop. Checksums
-and failure notes are kept in `RELEASE.md` for reference.
+The **v0.3.0** ISO was the previous feature release (PE32+ `.exe` loader,
+`hello.exe`, ring-3/scheduler fixes, 0.3.0 branding). The **v0.2.1** ISO was
+the earlier fixed patch (faster circle/shadow rendering, 0.2.1 branding).
+The **v0.2.0** ISO was the first fixed release (slower redraws under
+emulation, older 0.2.0 labels). The **v0.1.0** ISO is marked as failed: it
+was unbootable in VirtualBox and lacked visible boot branding and a
+desktop. Checksums and failure notes are kept in `RELEASE.md` for
+reference.

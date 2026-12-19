@@ -42,11 +42,11 @@ impl App for AboutApp {
 
         draw_logo(c, 22, 20, 72, ACCENT, rgb(13, 27, 48));
         c.text(108, 22, "Xdos", rgb(248, 250, 252), 3);
-        c.text(110, 72, "Version 0.3.0  |  x86_64  |  Rust no_std", ACCENT_SOFT, 1);
+        c.text(110, 72, "Version 0.3.1  |  x86_64  |  Rust no_std", ACCENT_SOFT, 1);
         c.text(
             24,
             104,
-            "A hobby OS built from scratch with zero crates.io dependencies.",
+            "An independent x86_64 operating system with zero crates.io dependencies.",
             DIM,
             1,
         );

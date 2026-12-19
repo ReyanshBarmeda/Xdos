@@ -1,5 +1,5 @@
-Xdos kernel architecture
-========================
+Xdos architecture
+=================
 
 This guide describes how Xdos boots, which subsystems exist, how graphics
 and input work, and where the current limits are.
@@ -11,7 +11,7 @@ Boot sequence
 1. **GRUB2 boot menu** - `grub.cfg` plus the generated theme in
    `boot/grub/theme/` (1024x768 PNG background, 9-slice menu/selection/
    terminal-box pixmaps, countdown progress bar, `Unifont Regular 16` text).
-   The menu offers *Xdos OS 0.3.0 - Graphical Desktop*, *Reboot* and
+   The menu offers *Xdos OS 0.3.1 - Graphical Desktop*, *Reboot* and
    *Shut Down* and times out after 5 seconds. GRUB loads the kernel as a
    Multiboot2 image and supplies a 1024x768 linear framebuffer with the
    nearest colour depth the firmware supports (`depth = 0` in the header).
@@ -261,8 +261,8 @@ Known limitations
   mapping or moving to a higher-half kernel with a physical-memory offset
   mapping.
 - **`active_level4_table()` hands out `&'static mut` repeatedly**, which is
-  technically aliasing UB. It is the usual hobby-kernel shortcut and works
-  in practice, but it is not sound.
+  technically aliasing UB. It is a pragmatic bring-up shortcut and works in
+  practice, but it is not sound and is tracked as technical debt.
 - **No APIC, no SMP.** The PIC and PIT are single-core legacy hardware.
   Multiprocessing needs the APIC and IO-APIC.
 - **Keyboard is US layout** and decodes scancode set 1 only. Arrow keys

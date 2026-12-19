@@ -1,36 +1,45 @@
-Xdos kernel
-===========
+Xdos
+====
 
-Xdos is a from-scratch x86_64 operating system kernel written in `no_std`
-Rust, with hand-written GAS assembly for boot, syscall and context-switch
-paths. GRUB loads it as a Multiboot2 image; the boot stub enters 64-bit
-long mode and hands control to Rust, which owns everything from there:
-memory management, interrupts, preemptive scheduling, drivers, a
-linear-framebuffer console, a small graphical desktop, and a minimal
-ring-3 user mode. It has zero crates.io dependencies and no external
+Xdos is an independent, from-scratch x86_64 operating system written in
+`no_std` Rust, with hand-written GAS assembly for boot, syscall and
+context-switch paths. GRUB loads it as a Multiboot2 image; the boot stub
+enters 64-bit long mode and hands control to Rust, which owns everything
+from there: memory management, interrupts, preemptive scheduling, drivers,
+a linear-framebuffer console, a graphical desktop, ring-3 user mode, and a
+PE32+ `.exe` loader. It has zero crates.io dependencies and no external
 bootloader crate.
 
-Release **0.3.0** is the current release. It boots through a branded GRUB2
-boot menu, shows a graphical boot splash, starts a full-screen
-software-composited desktop with a taskbar, start menu, draggable windows,
-nine built-in applications and games, and adds a minimal **PE32+ `.exe`
-loader** with shell `run <file.exe>` support plus a demo `hello.exe`.
+Xdos is developed as a real operating system, not a hobby kernel or toy
+demo. Every release is versioned and built into a bootable ISO from a
+tagged commit, release builds are verified under QEMU BIOS and UEFI
+firmware, and every change is documented with explicit problem/fix notes
+and a SHA-256 checksum. The remaining limits listed below are tracked
+engineering work, not design goals.
+
+Release **0.3.1** is the current release. It is a positioning and branding
+patch on top of 0.3.0: Xdos is no longer described as a hobby OS or hobby
+kernel anywhere in the product, documentation, or project metadata. It
+keeps the branded GRUB2 boot menu, boot splash, desktop, apps and games,
+the minimal **PE32+ `.exe` loader** with shell `run <file.exe>` support,
+and the demo `hello.exe`.
 
 ![Xdos desktop](assets/screenshots/desktop.png)
 
 More screenshots: [GRUB boot menu](assets/screenshots/grub-menu.png),
 [start menu](assets/screenshots/start-menu.png),
 [apps and games](assets/screenshots/apps.png),
+[About Xdos](assets/screenshots/about.png),
 [Terminal running `hello.exe`](assets/screenshots/terminal.png),
 [Tic-Tac-Toe](assets/screenshots/tictactoe.png),
 [2048](assets/screenshots/games-2048.png),
 [UEFI desktop](assets/screenshots/uefi-desktop.png).
 
 
-Running `.exe` files in 0.3.0
+Running `.exe` files in 0.3.1
 ----------------------------
 
-Xdos 0.3.0 can load and run small freestanding **PE32+ (x86_64 Windows
+Xdos 0.3.1 can load and run small freestanding **PE32+ (x86_64 Windows
 console)** executables from ramfs. In the desktop Terminal:
 
 ```
@@ -93,25 +102,40 @@ Problems in older releases
   task or restore the kernel CR3. Testing also exposed a boot handoff race
   in `scheduler::start`. All of these are fixed in v0.3.0. See the
   problem/fix list in [`RELEASE.md`](RELEASE.md).
+- **v0.3.0 still called itself a hobby kernel.** The About window said
+  "A hobby OS built from scratch...", ramfs `/readme.txt` called Xdos a
+  "small x86_64 hobby operating system", `architecture.md` called a
+  soundness shortcut the "usual hobby-kernel shortcut", and the GitHub
+  repository description and topics used "hobby kernel"/"hobby-os".
+  Fixed in v0.3.1: all of those were rewritten, and the project metadata,
+  version strings, GRUB theme, About window, ramfs text, docs and
+  screenshots were refreshed for 0.3.1.
 
 
 Release status
 --------------
 
-- **v0.3.0 (current)** - PE32+ `.exe` loader, Win64 API thunk page and
-  console syscalls (`GetStdHandle`, `WriteFile`, `ExitProcess`), demo
-  `hello.exe`, shell `run <file.exe>`, and the ring-3 / scheduler / syscall
-  fixes needed to run it. Branding, theme, docs and screenshots updated to
-  0.3.0. Download `xdos-v0.3.0.iso` from the
+- **v0.3.1 (current)** - positioning and branding patch: removed all
+  hobby-kernel/hobby-OS framing from the About window, ramfs `readme.txt`/
+  `motd.txt`, documentation and GitHub repository metadata; refreshed
+  0.3.1 version strings, regenerated GRUB theme and updated screenshots.
+  Carries every v0.3.0 feature (PE32+ `.exe` loader, Win64 API thunk page
+  and console syscalls `GetStdHandle`/`WriteFile`/`ExitProcess`, demo
+  `hello.exe`, shell `run <file.exe>`, ring-3/scheduler/syscall fixes).
+  Download `xdos-v0.3.1.iso` from the
+  [v0.3.1 release](https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.3.1).
+- **v0.3.0 (previous feature release)** - PE32+ `.exe` loader, Win64 API
+  thunks, demo `hello.exe`, shell `run <file.exe>`, ring-3/syscall/scheduler
+  fixes, 0.3.0 branding. Superseded by v0.3.1; see the
   [v0.3.0 release](https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.3.0).
 - **v0.2.1 (previous fixed patch)** - span-based circle rendering and
   visible-strip-only window/menu shadows; 0.2.1 branding. Superseded by
-  v0.3.0; see the
+  v0.3.1; see the
   [v0.2.1 release](https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.2.1).
 - **v0.2.0 (previous fixed release)** - introduced the GRUB theme, boot
   splash, graphical desktop, apps and games, 16/24/32 bpp framebuffer
   support for BIOS VBE and UEFI GOP, and improved input. Superseded by
-  v0.3.0; see the
+  v0.3.1; see the
   [v0.2.0 release](https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.2.0).
 - **v0.1.0 (FAILED - unbootable in VirtualBox)** - superseded and marked as
   failed; see the
@@ -134,9 +158,14 @@ Documentation/ directory:
 Please read `Documentation/admin-guide/README.md` first.
 
 
-What is in 0.3.0
+What is in 0.3.1
 ----------------
 
+- **Independent-OS positioning** - About Xdos now reads "An independent
+  x86_64 operating system with zero crates.io dependencies.", ramfs
+  `/readme.txt` introduces Xdos as "an independent x86_64 operating system
+  written from scratch in Rust (no_std)", and no product, documentation or
+  repository text calls Xdos a hobby kernel/OS.
 - **PE32+ `.exe` loader** - validates DOS/PE/PE32+ AMD64 console images,
   maps headers, sections and zero-filled pages at the preferred image base
   (>= 4 GiB), sets NX on non-executable pages, builds a 64 KiB user stack
@@ -157,7 +186,7 @@ What is in 0.3.0
   before publishing `current` until the first task switch; the first task's
   trampoline re-enables interrupts.
 - **Branded GRUB2 boot menu** - generated theme with dark blue/cyan Xdos
-  logo, framed menu, countdown progress bar, and *Xdos OS 0.3.0 -
+  logo, framed menu, countdown progress bar, and *Xdos OS 0.3.1 -
   Graphical Desktop* / *Reboot* / *Shut Down* entries, for BIOS/VBE and
   UEFI/GOP GRUB.
 - **Graphical boot splash and desktop compositor** - dark logo splash with
@@ -188,11 +217,11 @@ What is in 0.3.0
 Building and running
 --------------------
 
-In order to build the kernel and bootable ISO, use `make` on Linux, or
+In order to build Xdos and its bootable ISO, use `make` on Linux, or
 `.\build-windows.ps1 all` on Windows. To build only the ISO on Linux then
 boot it in QEMU right away:
 
-    make            # build the kernel and bootable ISO
+    make            # build Xdos and the bootable ISO
     make run        # QEMU window + serial in your terminal
 
 On Windows:
@@ -203,23 +232,24 @@ On Windows:
 
 To boot a downloaded release ISO:
 
-    qemu-system-x86_64 -cdrom xdos-v0.3.0.iso -m 256M
+    qemu-system-x86_64 -cdrom xdos-v0.3.1.iso -m 256M
 
 For UEFI testing, attach OVMF pflash images to a q35 machine:
 
     qemu-system-x86_64 -machine q35 -m 256M \
         -drive if=pflash,format=raw,readonly=on,file=/usr/share/qemu/edk2-x86_64-code.fd \
         -drive if=pflash,format=raw,file=ovmf-vars.fd \
-        -cdrom xdos-v0.3.0.iso -net none
+        -cdrom xdos-v0.3.1.iso -net none
 
 VirtualBox can boot the same ISO (attach it as an optical drive and start
 the VM); the image avoids assumptions about a specific VBE layout and
-handles 16, 24 and 32 bpp modes.
+handles 16, 24 and 32 bpp modes. It was not available in the release test
+environment, so it is untested there.
 
 Optional asset regeneration (Python 3 standard library only; generated
 files are committed):
 
-    python3 tools/gen-grub-theme.py     # GRUB theme + 0.3.0 background
+    python3 tools/gen-grub-theme.py     # GRUB theme + 0.3.1 background
     python3 tools/make-demo-exe.py      # assets/exe/hello.exe
 
 Prebuilt bootable ISOs are published on the releases page:
@@ -227,5 +257,5 @@ Prebuilt bootable ISOs are published on the releases page:
     https://github.com/ReyanshBarmeda/Xdos/releases
 
 Please read the `Documentation/process/changes.md` file, as it contains the
-requirements for building and running the kernel, and information about the
+requirements for building and running Xdos, and information about the
 problems which may result from toolchain differences.
