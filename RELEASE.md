@@ -2,10 +2,11 @@
 
 | Release | Date | Status | ISO | SHA-256 |
 |---|---|---|---|---|
-| **v0.3.1** | 2026-12-19 | **Current release** | `xdos-v0.3.1.iso` (21,716,992 bytes) | `6729fc03dae0b3d3528c0b67c99a2d00ade291cf924ba2118d44df14265965f1` |
-| v0.3.0 | 2026-12-19 | Previous feature release (superseded by v0.3.1) | `xdos-v0.3.0.iso` (21,716,992 bytes) | `587180d2c0a6dff6a9db5a8ae962236e3d3347b7bc3da18e539de21973279629` |
-| v0.2.1 | 2026-12-19 | Previous fixed patch (superseded by v0.3.1) | `xdos-v0.2.1.iso` (21,284,864 bytes) | `6a3505c6b8628a42f3e3a50e30707fc932e508630551c9b28fbb6c09897dec5a` |
-| v0.2.0 | 2026-12-19 | Previous fixed release (superseded by v0.3.1) | `xdos-v0.2.0.iso` (21,293,056 bytes) | `2fb6d66471f74511d2e38c40899f8cf1cedecd0b28ccbb5ab116fc6b9b327133` |
+| **v0.3.2** | 2026-12-21 | **Current release** | `xdos-v0.3.2.iso` (24,745,984 bytes) | `52df53adf0c1c8d7806bd698da456d969e37d2c2dea32aa3494b327e8836ba49` |
+| v0.3.1 | 2026-12-19 | Previous feature release (superseded by v0.3.2) | `xdos-v0.3.1.iso` (21,716,992 bytes) | `e93341b8e6133f8da912f30c9cfa16f60f5a09148393297d522ce36ee854e73b` |
+| v0.3.0 | 2026-12-19 | Previous feature release (superseded by v0.3.2) | `xdos-v0.3.0.iso` (21,716,992 bytes) | `587180d2c0a6dff6a9db5a8ae962236e3d3347b7bc3da18e539de21973279629` |
+| v0.2.1 | 2026-12-19 | Previous fixed patch (superseded by v0.3.2) | `xdos-v0.2.1.iso` (21,284,864 bytes) | `6a3505c6b8628a42f3e3a50e30707fc932e508630551c9b28fbb6c09897dec5a` |
+| v0.2.0 | 2026-12-19 | Previous fixed release (superseded by v0.3.2) | `xdos-v0.2.0.iso` (21,293,056 bytes) | `2fb6d66471f74511d2e38c40899f8cf1cedecd0b28ccbb5ab116fc6b9b327133` |
 | v0.1.0 | 2026-12-17 | **FAILED - unbootable in VirtualBox, do not use** | `xdos-v0.1.0.iso` (12,068,864 bytes) | `a618a9815d2ca9426e744fecae23b729bc3e33e53baec81dbbc5153243e4492d` |
 
 GitHub releases: <https://github.com/ReyanshBarmeda/Xdos/releases>
@@ -14,21 +15,316 @@ Release rule: after every patch, cut a new release with its own version,
 release notes, ISO checksum, and explicit problem/fix description.
 
 
-## v0.3.1 - Positioning and Branding Patch (current release)
+## v0.3.2 - Memory, Preemption and PE Loader Patch (current release)
 
-**Status:** current release. Positioning and branding patch on top of
-v0.3.0; supersedes v0.3.0, v0.2.1, v0.2.0 and the failed v0.1.0. Xdos is
-an independent x86_64 operating system project, not a hobby kernel.
+**Status:** current release. Feature and stability patch on top of v0.3.1;
+supersedes v0.3.1, v0.3.0, v0.2.1, v0.2.0 and the failed v0.1.0.
+
+**Download:** [xdos-v0.3.2.iso](https://github.com/ReyanshBarmeda/Xdos/releases/download/v0.3.2/xdos-v0.3.2.iso)
+(release page: <https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.3.2>)
+
+```
+Size:   24,745,984 bytes
+SHA256: 52df53adf0c1c8d7806bd698da456d969e37d2c2dea32aa3494b327e8836ba49
+```
+
+Built from tag `v0.3.2` on `main` with `rustc 1.102.0-nightly (09a4ad6b6 2026-12-16)`.
+`grub-mkrescue` does not produce byte-identical ISOs across runs; the size
+and digest above identify the published asset (and are the values the
+GitHub asset digest was verified against).
+
+### Problems in v0.3.1 (fixed in this release)
+
+1. **Physical memory was capped at 1 GiB and the framebuffer was mapped
+   into the user half.** The boot stub identity-mapped only the first 1 GiB
+   with 2 MiB pages, and every page-table/frame dereference assumed
+   physical address == virtual address inside that window. `MAX_PHYS_ADDR`
+   was 1 GiB with a 32 KiB bitmap. The framebuffer at `0xfd000000` (QEMU
+   BIOS) or `0xe0000000` (VirtualBox) had to be mapped 1:1 page-by-page in
+   the low half, where it could collide with user address space.
+   *Fix:* `boot/boot.S` now also builds a **64 GiB higher-half direct map**
+   at `PHYS_MAP_BASE = 0xFFFF_8000_0000_0000` using 2 MiB non-executable
+   huge pages (64 L3 entries x 512 L2 entries; the L3/L2 entries are
+   written as two 32-bit halves before long mode). `memory::phys_to_virt` translates
+   physical addresses through this window; `PageTable::from_phys`,
+   `allocate_zeroed_frame`, page-table zeroing and the framebuffer all use
+   it. `MAX_PHYS_ADDR` is now 64 GiB (16,777,216 frames, 2 MiB bitmap in
+   `.bss`, zero-initialised and reset fail-closed in `memory::init` from the
+   firmware memory map). The low 1 GiB supervisor identity map remains for
+   the kernel image and early boot only; the framebuffer no longer installs
+   any low mappings. Boot `mem` reports 2,096,636 KiB usable under QEMU
+   `-m 2G`.
+2. **Ring-3 user tasks were not preempted and all tasks shared one
+   privilege stack.** `scheduler::on_timer_tick` skipped `TaskKind::User`,
+   so a busy `.exe` ran until it called `ExitProcess` and the shell/desktop
+   waited unproductively. All tasks also shared the single 16 KiB TSS RSP0
+   privilege stack and one syscall entry stack, so a user task interrupted
+   or switched out while another ring-3 entry was in flight could corrupt
+   saved interrupt frames.
+   *Fix:* every task now has its **own 16 KiB kernel stack** (guard page;
+   `Task::kernel_stack_top`; allocation rollback and release helpers).
+   Before every switch `activate_task()` points TSS.RSP0, the
+   `SYSCALL_KERNEL_STACK_TOP` slot and CR3 at the incoming task.
+   `boot/syscall_entry.S` stashes the user RSP in `SYSCALL_SCRATCH_RSP`,
+   moves to the task kernel stack, and saves the user RSP there. User tasks
+   now participate in the same 100 Hz round-robin preemption as kernel
+   tasks; `sys_yield` enables interrupts before `hlt` (SYSCALL masks IF on
+   entry). A busy-looping `spin.exe` is preempted, the desktop stays
+   responsive, and it later finishes normally.
+3. **Ring-3 CPU faults panicked the whole kernel.** `#DE`, `#UD`, `#GP`,
+   `#PF` and `#DF` taken from user mode called `panic!`, halting Xdos and
+   leaving the waiting shell hung forever.
+   *Fix:* `is_user_frame()` checks the interrupted CS RPL. User faults are
+   routed to `terminate_user_fault()`, which logs
+   `[xdos] user process fault (pid N, task 'name'): <reason> at rip 0x...`
+   to COM1, records exit code 139 through `win32::finish`, and retires only
+   that process via `exit_current_user()`; the waiting shell prints exit
+   code 139 and captured output, and the desktop continues. Kernel-mode
+   faults still panic.
+4. **Address spaces, frames, process boxes and kernel stacks leaked, and
+   teardown of a live process was unsafe.** `AddressSpace` did not track or
+   free the private L3, intermediate page tables, user data frames or the
+   `Process`; kernel stacks were never returned. Freeing them while the
+   exiting task was still on its own CR3 or kernel stack would have
+   faulted.
+   *Fix:* `AddressSpace` records every frame it allocates in `owned_frames`
+   (L4, private low L3, intermediate tables, user data frames) and frees
+   them in `Drop`; `MapError::KernelReserved` rejects attempts to modify
+   shared kernel tables or map the high half; `free_user_page` /
+   `free_user_range` unmap and free owned user pages for `VirtualFree`.
+   Exited or faulted user tasks push `(Process, kernel_stack_base)` onto
+   `REAP_QUEUE`; `reap_pending()` runs with interrupts off from
+   `shell::execute`, `syscall_dispatch`, `exit_current_user` and spawn
+   paths, after the dying task has switched away, and drops the `Process`
+   and releases the kernel stack. `mem` in use after runs is identical
+   before and after (4,744 KiB on the release ISO under QEMU BIOS; 4,756 KiB
+   on the fixture build across repeated `hello.exe`, `bigbss.exe`,
+   `reloc.exe` and `memapi.exe` runs).
+5. **`write_cr3` let the compiler move memory accesses across CR3
+   switches.** It used `options(nomem, ...)`, so loads/stores (including
+   the temporary-CR3 windows in `AddressSpace::with_active`) could be
+   reordered around the page-table switch.
+   *Fix:* `write_cr3` no longer declares `nomem` (it is now a compiler
+   memory barrier); `read_cr3` keeps `nomem`.
+6. **The PE32+ loader was too limited for real-world x64 images:** 32 MiB
+   contiguous `SizeOfImage`, no base relocations (preferred base >= 4 GiB
+   required), a 64 KiB user stack and only three `KERNEL32.DLL` imports
+   (`GetStdHandle`, `WriteFile`, `ExitProcess`). There were no heap or
+   `VirtualAlloc` APIs.
+   *Fix:*
+   - **Sparse image mapping:** `SizeOfImage` up to 1 GiB, up to 96
+     sections, at most 128 MiB of mapped bytes. Only pages covered by the
+     headers or section virtual spans are backed; gaps between sections are
+     never mapped. Headers and raw section data are copied, and `.bss` /
+     zero-fill tails are eagerly zero-filled within the mapped-byte cap.
+     Non-executable pages get NX.
+   - **Base relocations:** `IMAGE_REL_BASED_ABS`, `HIGH`, `LOW`,
+     `HIGHLOW` and `DIR64` are applied (up to 1,000,000 fixups). The loader
+     keeps the preferred base when it is a page-aligned user address (>= 4
+     GiB) whose whole image fits the user half and does not collide with
+     the stack, API thunk page or process heap; otherwise it relocates to
+     `0x1_4000_0000` (and reports an error if relocations are stripped or
+     unavailable). The shell reports
+     `, relocated from 0x... (N fixups)`.
+   - **8 `KERNEL32.DLL` imports** (by name, no ordinals):
+     `GetStdHandle`, `WriteFile`, `ExitProcess`, `GetProcessHeap`,
+     `HeapAlloc`, `HeapFree`, `VirtualAlloc`, `VirtualFree`, via user-mode
+     thunks and syscalls `0x100`-`0x107`.
+   - **Process heap:** `[0x90000000, 0xC0000000)` (768 MiB arena) with
+     lazy per-page mapping, `HEAP_ZERO_MEMORY`, first-fit reuse and a
+     sorted/coalescing free list; `HeapFree` returns blocks to the list.
+   - **VirtualAlloc/VirtualFree:** per-process reservations, `MEM_RESERVE`
+     up to 1 GiB per call, `MEM_COMMIT` up to 128 MiB per call, `PAGE_*`
+     protection mapping (read-only/write/execute combinations), NULL-base
+     search starting at `0x2000_0000_0000`; `MEM_DECOMMIT` frees pages and
+     `MEM_RELEASE` requires size 0 and removes the reservation. Explicit
+     `VirtualAlloc` ranges are rejected if they overlap existing mappings,
+     reservations **or the process heap** (the heap is not a reservation,
+     so this overlap check has its own guard).
+   - **1 MiB user stack** at `[0x7FF00000, 0x80000000)` (previously 64 KiB),
+     still entered with `RSP % 16 == 8`.
+7. **Boot failures were invisible in graphics mode, and the VirtualBox
+   failure was a VM configuration problem that was not diagnosed.** The
+   boot stub wrote `ERR: code` only to VGA text memory (`0xb8000`), which
+   GRUB has already replaced with a linear framebuffer, so a boot failure
+   looked like a black screen. The earlier VirtualBox test VM used a DOS
+   VM type with PAE and long mode disabled, 32 MB RAM and a stale saved
+   state.
+   *Fix:* the error path now configures COM1 (115200 8N1, polled) and
+   prints `XDOS-BOOT-ERROR: code <c> - <description>`, including a hint for
+   the long-mode case (`Other_64`, `--x86-pae=on --x86-long-mode=on`).
+   VirtualBox was reconfigured as a fresh 64-bit VM (512 MB RAM, 16 MB
+   VRAM, VBoxVGA, PAE and long mode on) and verified; see the matrix below.
+8. **Regression tests were not reproducible and must not pollute release
+   images.** Added `tools/make-test-exes.py` (standard library only),
+   which builds `assets/exe/{reloc,bigbss,memapi,crash,spin}.exe`. They are
+   embedded in ramfs only with Cargo feature `test-fixtures`, enabled by
+   `build-windows.ps1 -TestFixtures`; the release ISO is built without it
+   and contains only `hello.exe` (confirmed with `strings build/xdos.bin`).
+
+### What is new in v0.3.2
+
+- **64 GiB physical-memory direct map** (`PHYS_MAP_BASE
+  0xFFFF_8000_0000_0000`) and a **64 GiB frame allocator**; page tables
+  and the framebuffer are accessed through the direct map, not low 1:1
+  mappings. The 1 GiB usability ceiling is gone.
+- **Per-task 16 KiB kernel stacks** (TSS RSP0 + syscall stack switched on
+  every context switch), **preemptible ring-3 user tasks** on the 100 Hz
+  round-robin scheduler, and **ring-3 fault isolation** (faulting `.exe`
+  exits with code 139; kernel and desktop keep running).
+- **Address-space ownership and teardown:** `owned_frames` tracking,
+  `Drop` frees all private page tables and user frames, deferred
+  `REAP_QUEUE` / `reap_pending()` cleanup after switching off the exiting
+  CR3 and kernel stack, allocation rollback on failures.
+- **`write_cr3` memory-ordering fix** (no `nomem`).
+- **Expanded PE32+ `.exe` loader:** sparse mapping up to 1 GiB image /
+  128 MiB mapped / 96 sections, x64 base relocations, relocation to
+  `0x140000000` when the preferred base is unusable, 1 MiB user stack,
+  and 8 `KERNEL32.DLL` imports with syscalls `0x100`-`0x107`.
+- **Process heap and virtual memory APIs:** `GetProcessHeap`, `HeapAlloc`,
+  `HeapFree` over a 768 MiB heap arena; `VirtualAlloc`/`VirtualFree` with
+  reserve/commit/decommit/release and protections.
+- **Boot diagnostics on COM1** with `XDOS-BOOT-ERROR: code ...` messages.
+- **VirtualBox verified** (7.2.14 r174565, BIOS, 1024x768x32) alongside
+  QEMU BIOS 256M/2G and QEMU UEFI.
+- **Regression fixtures** for relocations, large `.bss`, heap/VirtualAlloc,
+  ring-3 faults and preemption, feature-gated out of release builds.
+- Refreshed 0.3.2 version strings, GRUB theme background and all 9
+  screenshots.
+
+### Scope and compatibility limits (please read)
+
+- The PE32+ loader is a **minimal freestanding console loader**, not Wine
+  and not a Win32/NT compatibility layer. Supported images are PE32+/AMD64
+  console (CUI) executables with `SizeOfImage` <= 1 GiB, <= 128 MiB of
+  mapped bytes and <= 96 sections; imports only `KERNEL32.DLL` by name (no
+  ordinals) from the 8 functions above; relocation types ABS/HIGH/LOW/
+  HIGHLOW/DIR64 (up to 1,000,000 fixups). No TLS, SEH, threads,
+  dynamic DLL loading, file APIs, registry, GUI Win32, networking or
+  child-process creation.
+- The process heap arena is 768 MiB and heap blocks are recycled through a
+  free list; heap pages are not returned to the frame allocator until the
+  process exits. `VirtualAlloc` reserves at most 1 GiB and commits at most
+  128 MiB per call; reservations live only inside the process and are
+  reclaimed at process exit.
+- **Chrome, VS Code, CS 1.6 and other real Windows applications do not
+  run.** They need a DLL loader, thousands of Win32/NT APIs, threads/TLS/
+  SEH, a GUI toolkit, networking, sound, persistent storage and far more
+  subsystems than Xdos has today. Use the built-in **Files** app for basic
+  file management over ramfs.
+- There is no disk or USB driver yet, so arbitrary `.exe` files can only
+  be tried after being embedded in ramfs (`include_bytes!` in
+  `src/vfs/ramfs.rs`).
+- The frame allocator can manage up to 64 GiB through the direct map, but
+  usable RAM is whatever the firmware memory map reports and the test
+  machines provide (verified with 256 MiB and 2 GiB in QEMU and 512 MiB in
+  VirtualBox). There is still a single CPU, no APIC/SMP, a fixed 1 MiB
+  kernel heap, no hardware acceleration and no persistent storage.
+
+### Verification (v0.3.2)
+
+All release-ISO checks below used the published 24,745,984-byte ISO
+unless marked as a fixture build.
+
+| Environment | Firmware / framebuffer | Result |
+|---|---|---|
+| QEMU BIOS (i440FX), 256M | VBE 1024x768, 24 bpp, `0xfd000000`, pitch 3072; 261,628 KiB usable | GRUB theme menu with 0.3.2 label/tagline and background (screenshot), desktop with 0.3.2 watermark, start menu, all apps and games checked via screenshots. Terminal: `mem` reports 261628 KiB usable / 4744 KiB in use; `run missing.exe` reports `run: /missing.exe: no such file (try 'ls')`; `run hello.exe` reports PE32+ metadata (`0x140000000`, 16 KiB, entry `0x140001000`, 3 imports, pid 2), exit code 0 and the hello output; repeated runs succeed as pid 3 and pid 4; `mem` after the runs is still 4744 KiB in use. Serial log shows every hello output, `[xdos] user process exited with code 0`, continued ticks and no panic. |
+| QEMU BIOS (i440FX), 2G | VBE 1024x768, 24 bpp, `0xfd000000`; 2,096,636 KiB usable | Boots through the 64 GiB direct map with the full 2 GiB reported; desktop 0.3.2; `mem` reports 2096636 KiB usable / 4744 KiB in use before and after `run hello.exe` (exit code 0, hello output); clean serial log. |
+| QEMU UEFI (q35 + OVMF), 256M | GOP 1024x768, 24 bpp, `0x80000000`, pitch 3072; 255,756 KiB usable | Desktop 0.3.2 (screenshot); `mem` reports 255756 KiB usable / 4756 KiB in use before and after `run hello.exe` (exit code 0, hello output); clean serial log. |
+| VirtualBox 7.2.14 r174565, BIOS | VBoxVGA 1024x768, 32 bpp, `0xe0000000`, pitch 4096; 512 MB RAM, 16 MB VRAM; 523,836 KiB usable | Fresh 64-bit VM (`Other/Unknown (64-bit)`, PAE + long mode on, VBoxVGA, COM1 to file). Booted through GRUB and self-test to the 0.3.2 desktop; screenshot verified at 1024x768 showing icons, taskbar, clock, watermark and cursor; serial log shows allocator/framebuffer/self-test and scheduler ticks, no panic or fault. Interactive Terminal runs were not driven inside VirtualBox. |
+| Fixture build (QEMU BIOS, 256M, `-TestFixtures`) | 261,628 KiB usable | `reloc.exe` (preferred base `0x400000`) ran relocated and printed `reloc-ok: base relocations applied` (exit 0); `bigbss.exe` (72 MiB sparse image, 40 MiB `.bss`) printed `bss-ok` (exit 0); `memapi.exe` printed `heap-ok`, `heap2ok`, `valloc!`, `commit!` (exit 0); `crash.exe` was terminated with `[xdos] user process fault (pid 3, task 'pe-exe'): page fault at 0x0 (protection violation, write) at rip 0x140001002` and exit code 139, after which `hello.exe` ran as pid 4 with exit 0; `spin.exe` printed `spin-start`/`spin-done`, was preempted by the desktop (UI responsive during the ~10 s loop), and exited 0; repeated runs kept `mem` in use at 4756 KiB (4,744 KiB on the lean release ISO), showing teardown frees page tables, user frames, process boxes and kernel stacks. |
+
+Screenshots under `assets/screenshots/` were regenerated from the 0.3.2
+release ISO (GRUB menu at 0.3.2, desktop, start menu, Terminal with
+`hello.exe`, apps, About 0.3.2, 2048, Tic-Tac-Toe, UEFI desktop). All nine
+are 1024x768 PNGs. The release ISO was checked for fixture strings: none
+of `reloc`/`bigbss`/`memapi`/`crash`/`spin` fixture names appear in
+`build/xdos.bin` or the ramfs.
+
+### Boot it
+
+QEMU BIOS:
+
+```
+qemu-system-x86_64 -cdrom xdos-v0.3.2.iso -m 256M
+```
+
+QEMU BIOS with 2 GiB:
+
+```
+qemu-system-x86_64 -cdrom xdos-v0.3.2.iso -m 2G
+```
+
+QEMU UEFI (q35 + OVMF):
+
+```
+cp /usr/share/qemu/edk2-i386-vars.fd ovmf-vars.fd
+qemu-system-x86_64 -machine q35 -m 256M \
+    -drive if=pflash,format=raw,readonly=on,file=/usr/share/qemu/edk2-x86_64-code.fd \
+    -drive if=pflash,format=raw,file=ovmf-vars.fd \
+    -cdrom xdos-v0.3.2.iso -net none
+```
+
+VirtualBox (BIOS, verified configuration): create a 64-bit VM with PAE and
+long mode enabled, at least 256 MB RAM (512 MB tested) and 16 MB VRAM, keep
+the default PS/2 mouse and VBoxVGA graphics, attach `xdos-v0.3.2.iso` to
+the optical drive, optionally route COM1 to a file, and start the VM:
+
+```
+VBoxManage createvm --name xdos --ostype Other_64 --register
+VBoxManage modifyvm xdos --memory 512 --vram 16 --graphicscontroller vboxvga \
+    --x86-pae=on --x86-long-mode=on --boot1 dvd --boot2 none
+VBoxManage storagectl xdos --name IDE --add ide
+VBoxManage storageattach xdos --storagectl IDE --port 1 --device 0 \
+    --type dvddrive --medium xdos-v0.3.2.iso
+VBoxManage modifyvm xdos --uart1 0x3F8 4 --uartmode1 file /tmp/xdos-serial.log
+VBoxManage startvm xdos --type headless
+```
+
+If VirtualBox shows a black screen or refuses to start, check the COM1
+log for `XDOS-BOOT-ERROR: code ...` (code 2 means long mode is disabled in
+the VM) and make sure no stale saved state is restored
+(`VBoxManage discardstate xdos`).
+
+In the desktop, open **Terminal** and type:
+
+```
+run hello.exe
+```
+
+(To rebuild the demo executable: `python tools/make-demo-exe.py`; the
+generated `assets/exe/hello.exe` is committed and embedded in the kernel.
+Regression fixtures are rebuilt with `python tools/make-test-exes.py` and
+are embedded only when building with `-TestFixtures`.)
+
+
+## v0.3.1 - Positioning and Branding Patch (previous feature release, superseded by v0.3.2)
+
+**Status:** previous feature release, superseded by v0.3.2. Positioning and
+branding patch on top of v0.3.0; supersedes v0.3.0, v0.2.1, v0.2.0 and the
+failed v0.1.0. Xdos is an independent x86_64 operating system project, not
+a hobby kernel. v0.3.2 builds on it with a 64 GiB direct map, preemptible
+ring-3 user mode, fault isolation, address-space teardown and an expanded
+PE loader.
 
 **Download:** [xdos-v0.3.1.iso](https://github.com/ReyanshBarmeda/Xdos/releases/download/v0.3.1/xdos-v0.3.1.iso)
 (release page: <https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.3.1>)
 
 ```
 Size:   21,716,992 bytes
-SHA256: 6729fc03dae0b3d3528c0b67c99a2d00ade291cf924ba2118d44df14265965f1
+SHA256: e93341b8e6133f8da912f30c9cfa16f60f5a09148393297d522ce36ee854e73b
 ```
 
 Built from tag `v0.3.1` on `main` with `rustc 1.102.0-nightly (09a4ad6b6 2026-12-16)`.
+
+> **Rebuild note:** the original v0.3.1 ISO asset was lost from the build
+> environment after the tag was cut. The published v0.3.1 asset is an ISO
+> rebuilt from tag `v0.3.1`; the size matches the recorded 21,716,992 bytes,
+> and the SHA-256 above is the digest of the published asset. The digest
+> originally recorded here when the tag was made was
+> `6729fc03dae0b3d3528c0b67c99a2d00ade291cf924ba2118d44df14265965f1`;
+> it no longer matches any asset because `grub-mkrescue` does not produce
+> byte-identical ISOs across runs.
 
 ### Problems in the previous release (fixed here)
 
@@ -163,11 +459,12 @@ run hello.exe
 generated `assets/exe/hello.exe` is committed and embedded in the kernel.)
 
 
-## v0.3.0 - PE32+ `.exe` Support (previous feature release, superseded by v0.3.1)
+## v0.3.0 - PE32+ `.exe` Support (previous feature release, superseded by v0.3.2)
 
-**Status:** previous feature release, superseded by v0.3.1. Kept for
-history; v0.3.1 contains everything here plus the removal of all
-"hobby kernel"/"hobby OS" framing and refreshed 0.3.1 branding.
+**Status:** previous feature release, superseded by v0.3.2. Kept for
+history; v0.3.1 removed the "hobby kernel"/"hobby OS" framing and refreshed
+0.3.1 branding, and v0.3.2 adds the 64 GiB direct map, preemptible ring-3
+with fault isolation, address-space teardown and the expanded PE loader.
 
 **Download:** [xdos-v0.3.0.iso](https://github.com/ReyanshBarmeda/Xdos/releases/download/v0.3.0/xdos-v0.3.0.iso)
 (release page: <https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.3.0>)
@@ -288,11 +585,12 @@ Built from tag `v0.3.0` on `main` with `rustc 1.102.0-nightly (09a4ad6b6 2026-12
 | VirtualBox | BIOS | **Not run** - VirtualBox was not available in the build/test environment |
 
 
-## v0.2.1 - Rendering Performance Patch (superseded by v0.3.1)
+## v0.2.1 - Rendering Performance Patch (superseded by v0.3.2)
 
-**Status:** previous fixed patch release, superseded by v0.3.1. Kept for
-history; v0.3.0 added PE `.exe` support and v0.3.1 adds the independent-OS
-positioning and 0.3.1 branding.
+**Status:** previous fixed patch release, superseded by v0.3.2. Kept for
+history; v0.3.0 added PE `.exe` support, v0.3.1 removed hobby-kernel
+framing, and v0.3.2 adds the 64 GiB direct map, user-mode preemption and
+fault isolation, teardown and the expanded PE loader.
 
 **Download:** [xdos-v0.2.1.iso](https://github.com/ReyanshBarmeda/Xdos/releases/download/v0.2.1/xdos-v0.2.1.iso)
 (release page: <https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.2.1>)
@@ -334,9 +632,9 @@ Built from tag `v0.2.1` on `main` with `rustc 1.102.0-nightly`.
 - VirtualBox: not run (unavailable in the test environment).
 
 
-## v0.2.0 - Graphical Desktop (superseded by v0.3.1)
+## v0.2.0 - Graphical Desktop (superseded by v0.3.2)
 
-**Status:** previous fixed release, superseded by v0.3.1. Kept for history.
+**Status:** previous fixed release, superseded by v0.3.2. Kept for history.
 
 **Download:** [xdos-v0.2.0.iso](https://github.com/ReyanshBarmeda/Xdos/releases/download/v0.2.0/xdos-v0.2.0.iso)
 (release page: <https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.2.0>)
@@ -381,7 +679,7 @@ Built from tag `v0.2.0` (`fd8d8e3`) on `main`.
 
 ## v0.1.0 - FAILED (unbootable in VirtualBox)
 
-**Status: FAILED - DO NOT USE. Superseded by v0.3.1.**
+**Status: FAILED - DO NOT USE. Superseded by v0.3.2.**
 
 The v0.1.0 release was built and tested only under QEMU. Users reported it
 was **unbootable in VirtualBox** and showed no visible bootloader branding,
@@ -398,4 +696,4 @@ failed in its GitHub release notes
   framebuffer console, polled mouse cursor, scheduler, ramfs, IPC, PCI
   scan and self-test.
 
-Use [v0.3.1](#v031---positioning-and-branding-patch-current-release) instead.
+Use [v0.3.2](#v032---memory-preemption-and-pe-loader-patch-current-release) instead.

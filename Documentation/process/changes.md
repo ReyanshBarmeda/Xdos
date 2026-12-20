@@ -28,12 +28,16 @@ Linux requirements
   `/usr/share/qemu/edk2-x86_64-code.fd` and
   `/usr/share/qemu/edk2-i386-vars.fd`.
 - **Python 3** is optional. The GRUB theme generator
-  (`python3 tools/gen-grub-theme.py`) and the demo PE builder
-  (`python3 tools/make-demo-exe.py`) use only the standard library
-  (`zlib`, `struct`) to write PNGs and the PE32+ file, so Pillow, MinGW and
+  (`python3 tools/gen-grub-theme.py`), the demo PE builder
+  (`python3 tools/make-demo-exe.py`) and the regression fixture builder
+  (`python3 tools/make-test-exes.py`) use only the standard library
+  (`zlib`, `struct`) to write PNGs and PE32+ files, so Pillow, MinGW and
   other compilers are not required. Generated assets are committed
-  (`boot/grub/theme/` and `assets/exe/hello.exe`), so a normal kernel build
-  does not need Python.
+  (`boot/grub/theme/`, `assets/exe/hello.exe` and the five fixture
+  executables), so a normal kernel build does not need Python. The
+  fixtures are embedded into ramfs only when the `test-fixtures` Cargo
+  feature is enabled (`build-windows.ps1 -TestFixtures`), never in release
+  ISOs.
 
 Build dependencies for the graphical desktop are the same as for the
 kernel: no extra crates, fonts packages or image libraries are used. The
@@ -92,10 +96,12 @@ then delegates ISO creation and QEMU to WSL:
   package and may live in `/usr/share/OVMF/` or `/usr/share/edk2/` instead
   of `/usr/share/qemu/`; adjust the pflash paths accordingly.
 - **Python 3** (optional) on either Windows or WSL for regenerating the
-  GRUB theme or rebuilding `assets/exe/hello.exe`. `build-windows.ps1` does
-  not invoke it; it copies the existing `boot/grub/theme/` directory into
-  the ISO staging tree and embeds `hello.exe` into the kernel through
-  `include_bytes!` in `src/vfs/ramfs.rs`.
+  GRUB theme, rebuilding `assets/exe/hello.exe` or rebuilding the
+  development fixtures with `tools/make-test-exes.py`. `build-windows.ps1`
+  does not invoke it; it copies the existing `boot/grub/theme/` directory
+  into the ISO staging tree, embeds `hello.exe` into the kernel through
+  `include_bytes!` in `src/vfs/ramfs.rs`, and embeds the fixtures too only
+  when `-TestFixtures` is passed.
 
 
 GRUB theme assets and ISO contents
@@ -104,7 +110,7 @@ GRUB theme assets and ISO contents
 The bootloader menu theme lives in `boot/grub/theme/`:
 
 - `background.png` - 1024x768 24-bit PNG with dark blue gradient, Xdos logo
-  and wordmark, and footer text.
+  and wordmark, and footer text (currently 0.3.2).
 - `menu_*.png`, `select_*.png`, `terminal_box_*.png` - RGBA 9-slice pixmaps
   for the menu rows, highlighted selection and GRUB terminal box.
 - `theme.txt` - GRUB theme layout (title hidden, boot menu at 22%/39%,
@@ -115,7 +121,7 @@ Regenerate them at any time with:
     python3 tools/gen-grub-theme.py
 
 The generator also draws the version tagline into `background.png`, so run
-it after bumping the version (0.3.1 is the current version). Both `Makefile`
+it after bumping the version (0.3.2 is the current version). Both `Makefile`
 (`make iso`) and `build-windows.ps1 iso` copy `grub.cfg` and
 `boot/grub/theme/` into the ISO tree under `/boot/grub/`. The GRUB
 configuration sets `gfxmode=1024x768x32,1024x768x24,800x600x32,800x600x24,auto`
@@ -133,22 +139,48 @@ directly. The demo imports `GetStdHandle`, `WriteFile` and `ExitProcess`
 from `KERNEL32.DLL`, is linked at the default x64 image base
 `0x140000000`, and prints a greeting through the Xdos Win64 thunk page.
 
+Development regression fixtures are built separately with:
+
+    python3 tools/make-test-exes.py
+
+It writes `assets/exe/reloc.exe` (3,072 bytes), `bigbss.exe` (2,560 bytes),
+`memapi.exe` (3,072 bytes), `crash.exe` (2,048 bytes) and `spin.exe`
+(2,560 bytes). They are committed as sources for repeatable testing, but
+`src/vfs/ramfs.rs` includes them only behind
+`#[cfg(feature = "test-fixtures")]`. Release builds (`make iso`,
+`build-windows.ps1 iso` or `cargo build` without `--features
+test-fixtures`) embed only `hello.exe`; `build-windows.ps1 iso
+-TestFixtures` builds a dev ISO with the fixtures for the relocation,
+`.bss`, heap/`VirtualAlloc`, fault-isolation and preemption checks. Always
+rebuild a clean release ISO without the flag after testing.
+
 The kernel Multiboot2 header (`boot/boot.S`) requests a 1024x768 linear
 framebuffer with depth 0 (no colour-depth preference). GRUB therefore
 picks the best mode the firmware offers; in QEMU this yields
 1024x768x24 on both BIOS/VBE (`0xfd000000`, pitch 3072) and UEFI/GOP
-(`0x80000000`, pitch 3072), and a 32 bpp mode is used when the firmware
-prefers one. The kernel also accepts 16 bpp direct-RGB modes.
+(`0x80000000`, pitch 3072), VirtualBox VBoxVGA gives 1024x768x32 at
+`0xe0000000` with pitch 4096, and 16 bpp direct-RGB modes are also
+accepted. `boot/boot.S` builds a 64 GiB higher-half direct map at
+`0xFFFF_8000_0000_0000`; all page-table, frame and framebuffer accesses use
+that alias through `memory::phys_to_virt`, so the framebuffer address does
+not have to fit the low 1 GiB identity map.
 
 
 Tool-specific notes
 -------------------
 
 - `boot/boot.S` uses GAS-prefixed far jump syntax (`ljmpl *%eax`) so the same
-  source assembles with GNU as and Clang.
+  source assembles with GNU as and Clang. The 64 GiB direct map's page
+  tables are built with paired 32-bit writes before long mode, because the
+  assembler runs in 32-bit protected mode at that point.
 - The Multiboot2 header tags are aligned to 8 bytes (`.balign 8`), which GRUB
   requires to accept the framebuffer tag. The framebuffer tag's width and
   height fields (previously both 0) are now 1024 and 768.
+- Boot failures before the kernel starts are reported on COM1 as
+  `XDOS-BOOT-ERROR: code <c> - <description>` (code 0 missing Multiboot2
+  magic, 1 no CPUID, 2 long mode unavailable), in addition to the legacy
+  VGA text write. Code 2 is usually a VM configuration problem: use a
+  64-bit VM type and enable PAE, long mode and at least 256 MB RAM.
 - `println!` output is mirrored to COM1 until the boot splash starts, so
   headless runs (`make run-serial`, `build-windows.ps1 run`) capture the
   boot lines; after hand-off the serial output continues with scheduler
@@ -168,10 +200,18 @@ Tool-specific notes
 
   Use fresh variable-store copies for repeatable UEFI boots. BIOS testing
   uses the simpler `qemu-system-x86_64 -cdrom build/xdos.iso -m 256M
-  -serial file:build/serial.log -monitor stdio -no-reboot`.
+  -serial file:build/serial.log -monitor stdio -no-reboot`. Add `-m 2G` to
+  verify the 64 GiB frame allocator with more than 1 GiB of RAM; the
+  release v0.3.2 build reported 2,096,636 KiB usable under `-m 2G`.
 - `run hello.exe` from the desktop Terminal prints the PE metadata, exit
   code and captured output in the Terminal window; on COM1 the program's
   bytes appear followed by `[xdos] user process exited with code 0`.
+- Ring-3 faults log `[xdos] user process fault (pid N, task 'pe-exe'):
+  <reason> at rip 0x...` on COM1 and return exit code 139 to the shell;
+  the kernel and desktop keep running. Kernel-mode faults remain panics.
+- `write_cr3` in `src/cpu.rs` must not be marked `options(nomem)`: the
+  compiler must treat a CR3 switch as a memory barrier. `read_cr3` keeps
+  `nomem`.
 - Building on Windows writes artifacts under `build\` and `target\`; both are
   ignored by git. Release screenshots live under `assets/screenshots/` and
   are tracked.
@@ -199,32 +239,60 @@ Problems after upgrading
   `[ ok ] framebuffer WxH @ ADDR pitch P bpp B` line. If the mode is not
   16/24/32 bpp direct RGB, the kernel falls back to the text-mode shell;
   adjust `gfxmode` in `grub.cfg` or the VM's video settings.
-- **VirtualBox** - VirtualBox was not available in the 0.2.x build
-  environment. The fixes target its standard BIOS/VBE graphics path
-  (1024x768 24/32 bpp, explicit framebuffer channel layout, PS/2 input);
-  report the VirtualBox version, VM settings and serial log if a problem
-  remains. Do not use the v0.1.0 ISO, which was reported unbootable there.
+- **VirtualBox** - verified with VirtualBox 7.2.14 r174565 on the release
+  v0.3.2 ISO. Create a fresh 64-bit VM (`--ostype Other_64`) with
+  `--x86-pae=on --x86-long-mode=on`, 512 MB RAM, 16 MB VRAM, VBoxVGA
+  graphics and the default PS/2 mouse, attach the ISO as an optical drive,
+  and optionally route COM1 to a file. An old DOS-type VM (32 MB RAM, PAE
+  and long mode disabled) or a stale saved state will show a black screen;
+  run `VBoxManage discardstate <vm>` and check COM1 for
+  `XDOS-BOOT-ERROR: code 2`. Do not use the v0.1.0 ISO, which was
+  unbootable in VirtualBox.
 - **Slow redraws under emulation** - 0.2.1 changed `circle_fill` /
   `circle_outline` to row spans and window/menu shadows to visible strips
   only. If you change those primitives, keep clipping and the `fill_row`
   bounds checks intact; the wallpaper rings and start-menu shadow depend on
   them.
-- **`.exe` files fail to load or trap** - the loader accepts only PE32+
-  (AMD64) console images linked at a page-aligned preferred image base of
-  at least 4 GiB, with no relocations and only `GetStdHandle`, `WriteFile`
-  and `ExitProcess` imported by name from `KERNEL32.DLL`. Errors are
-  reported in the Terminal for missing files, bad DOS/PE headers, wrong
-  machine/subsystem/alignment, unsupported DLL/import/ordinal and images
-  over 32 MiB. Real Windows applications (Chrome, VS Code, etc.) are not
-  supported; use the built-in Files app for file management.
+- **`.exe` files fail to load or trap** - the loader accepts PE32+ (AMD64)
+  console (CUI) images with `SizeOfImage` <= 1 GiB, <= 128 MiB of mapped
+  bytes and <= 96 sections. Imports must be by name (no ordinals) from
+  `KERNEL32.DLL` only, limited to `GetStdHandle`, `WriteFile`,
+  `ExitProcess`, `GetProcessHeap`, `HeapAlloc`, `HeapFree`, `VirtualAlloc`
+  and `VirtualFree`. The preferred base is kept when it is page-aligned,
+  >= 4 GiB, and does not collide with the stack, API thunk page or process
+  heap; otherwise the image is relocated to `0x140000000` using base
+  relocations `ABS`/`HIGH`/`LOW`/`HIGHLOW`/`DIR64` (up to 1,000,000
+  fixups), and relocation-stripped images fail with `RelocationRequired`.
+  Non-console subsystems, other DLLs/imports, ordinals, malformed headers,
+  oversized images and bad relocations are reported in the Terminal. Real
+  Windows applications (Chrome, VS Code, etc.) need threads/TLS/SEH, a DLL
+  loader, far more Win32/NT APIs, file I/O, networking and a GUI toolkit,
+  and are not supported; use the built-in Files app for file management.
+  Also remember there is no disk driver, so extra `.exe` files must be
+  embedded in ramfs.
 - **Boot stalls at "3 tasks spawned"** - this was a handoff race in
   `scheduler::start` (timer interrupts were enabled while publishing the
   first task). 0.3.0 masks interrupts before that section and keeps them
   masked through the first switch; make sure the build includes the
   `scheduler.rs` change and the `sti` in `task_trampoline`.
-- **`syscall` or ring-3 interrupts misbehave** - the GDT user order
+- **`syscall` or ring-3 interrupts misbehave** - check the GDT user order
   (`USER_DATA_SELECTOR` `0x2B` at index 5, `USER_CODE_SELECTOR` `0x33` at
-  index 6), `STAR` setup in `src/cpu.rs`, the TSS RSP0 privilege stack in
-  `src/gdt.rs`, and `boot/syscall_entry.S` argument restore must be kept
-  consistent. A wrong order yields a general-protection or page fault on
-  the first `SYSRET` or timer tick from user mode.
+  index 6), `STAR` setup in `src/cpu.rs`, the per-task TSS RSP0 /
+  `SYSCALL_KERNEL_STACK_TOP` update in `activate_task()`, and
+  `boot/syscall_entry.S` argument restore. A wrong order yields a
+  general-protection or page fault on the first `SYSRET` or timer tick
+  from user mode. If user tasks hang the desktop, verify timer ticks still
+  switch `TaskKind::User` tasks and that `sys_yield` enables interrupts
+  before `hlt`.
+- **Freed memory leaks or a reboot/exiting process faults** - a task's
+  kernel stack and address space must not be freed while that task still
+  runs on its CR3 or stack. Keep the `REAP_QUEUE` / `reap_pending()`
+  deferred teardown in `src/scheduler.rs`, `src/shell.rs` and
+  `src/syscall.rs`, and keep `AddressSpace` frame ownership in
+  `src/address_space.rs`. Adding a new kernel allocation path must record
+  owned frames so `Drop` frees them.
+- **A user `VirtualAlloc` covers the process heap or corrupts mappings** -
+  `range_is_free` must reject overlap with existing mappings, reservations
+  and the 768 MiB process heap (`0x90000000`-`0xC0000000`). The heap has no
+  reservation entry, so it needs its own guard. Also keep NULL-base
+  allocations starting at `0x200000000000` and explicit bases >= 4 GiB.

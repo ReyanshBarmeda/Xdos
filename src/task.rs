@@ -43,8 +43,19 @@ pub struct Task {
     pub kind: TaskKind,
     /// CR3 for user processes; 0 keeps the kernel root table.
     pub cr3: u64,
+    /// Top of this task's kernel stack. For a user task this is the
+    /// stack the CPU switches to on every ring-3 -> ring-0 entry
+    /// (TSS.RSP0) and the stack the syscall entry stub switches to.
+    pub kernel_stack_top: u64,
+    /// Heap-owned `Process` for a user task (null for kernel threads);
+    /// freed by the scheduler when the task exits.
+    pub process: *mut crate::process::Process,
     rsp: u64,
 }
+
+// Only the scheduler accesses a Task, under its spinlock on a single
+// CPU; the raw Process pointer is owned by exactly one task.
+unsafe impl Send for Task {}
 
 impl Task {
     /// Create a new task that will begin by calling `entry(arg)`.
@@ -55,9 +66,19 @@ impl Task {
         arg: u64,
     ) -> Result<Task, MapError> {
         let id = NEXT_TASK_ID.fetch_add(1, Ordering::Relaxed);
-        Self::new_extended(id, id, name, entry, arg, TaskKind::KernelThread, 0)
+        Self::new_extended(
+            id,
+            id,
+            name,
+            entry,
+            arg,
+            TaskKind::KernelThread,
+            0,
+            core::ptr::null_mut(),
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn new_extended(
         id: u64,
         pid: u64,
@@ -66,9 +87,11 @@ impl Task {
         arg: u64,
         kind: TaskKind,
         cr3: u64,
+        process: *mut crate::process::Process,
     ) -> Result<Task, MapError> {
-        let stack_top = allocate_task_stack()? + STACK_SIZE;
-        let rsp = unsafe { init_stack(stack_top, entry, arg) };
+        let stack_base = allocate_task_stack()?;
+        let kernel_stack_top = stack_base + STACK_SIZE;
+        let rsp = unsafe { init_stack(kernel_stack_top, entry, arg) };
 
         Ok(Task {
             id,
@@ -77,6 +100,8 @@ impl Task {
             state: TaskState::Ready,
             kind,
             cr3,
+            kernel_stack_top,
+            process,
             rsp,
         })
     }
@@ -159,16 +184,50 @@ fn allocate_task_stack() -> Result<u64, MapError> {
     let stack_base = TASK_STACK_REGION_BASE + slot * (STACK_SIZE + memory::PAGE_SIZE);
 
     let page_count = STACK_SIZE / memory::PAGE_SIZE;
+    let mut mapped = 0u64;
     for i in 0..page_count {
         let virt = stack_base + i * memory::PAGE_SIZE;
-        let frame = memory::FRAME_ALLOCATOR
-            .lock()
-            .allocate()
-            .ok_or(MapError::OutOfFrames)?;
-        memory::map_page(virt, frame, PAGE_PRESENT | PAGE_WRITABLE | PAGE_NO_EXECUTE)?;
+        let frame = match memory::FRAME_ALLOCATOR.lock().allocate() {
+            Some(frame) => frame,
+            None => {
+                rollback_stack(stack_base, mapped);
+                return Err(MapError::OutOfFrames);
+            }
+        };
+        if let Err(e) = memory::map_page(
+            virt,
+            frame,
+            PAGE_PRESENT | PAGE_WRITABLE | PAGE_NO_EXECUTE,
+        ) {
+            // The frame was never installed in a PTE, so return it by hand.
+            memory::FRAME_ALLOCATOR.lock().free(frame);
+            rollback_stack(stack_base, mapped);
+            return Err(e);
+        }
+        mapped += 1;
     }
     // The page at stack_base + STACK_SIZE is deliberately left unmapped
     // as a guard page; the next task's stack starts one page beyond it.
 
     Ok(stack_base)
+}
+
+fn rollback_stack(stack_base: u64, mapped_pages: u64) {
+    for i in 0..mapped_pages {
+        let virt = stack_base + i * memory::PAGE_SIZE;
+        let _ = memory::unmap_page(virt);
+    }
+}
+
+/// Return a dead task's kernel stack frames to the frame allocator.
+/// Must only be called after the task has been switched off its stack.
+pub fn release_kernel_stack(stack_base: u64) {
+    if stack_base == 0 {
+        return;
+    }
+    let pages = STACK_SIZE / memory::PAGE_SIZE;
+    for i in 0..pages {
+        let virt = stack_base + i * memory::PAGE_SIZE;
+        let _ = memory::unmap_page(virt);
+    }
 }

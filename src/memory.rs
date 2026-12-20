@@ -1,28 +1,42 @@
 //! Physical and virtual memory management.
 //!
-//! # A note on the identity-mapped window
+//! # Physical memory and the higher-half direct map
 //!
-//! boot.S identity-maps the first 1 GiB of physical memory with 2 MiB
-//! huge pages, so within that window physical address == virtual
-//! address. Everything here leans on that: page-table frames can be
-//! dereferenced directly without first mapping them somewhere.
+//! `boot.S` builds two mappings before entering long mode:
 //!
-//! The cost is that the frame allocator can only hand out frames below
-//! 1 GiB. That is plenty for now, but it is a real ceiling: to use more
-//! RAM you would extend the boot mapping (or switch to a higher-half
-//! kernel with a proper physical-memory offset mapping) and grow the
-//! bitmap accordingly.
+//! * a 1 GiB low identity map (supervisor-only 2 MiB pages) so the
+//!   kernel image at 1 MiB keeps working and early boot code can touch
+//!   low memory; and
+//! * a 64 GiB direct map of physical memory at `PHYS_MAP_BASE`
+//!   (`0xFFFF_8000_0000_0000`), also with 2 MiB pages.
+//!
+//! Page-table frames and user frames are dereferenced through the direct
+//! map (`phys_to_virt`), not through their physical addresses. That is
+//! what lets the frame allocator manage memory beyond 1 GiB without
+//! colliding with user virtual addresses: the low half stays free for
+//! processes and the normal Windows x64 image base (`0x1_4000_0000`) is
+//! not covered by a supervisor huge page.
 
 use crate::cpu::{flush_tlb, read_cr3};
 use crate::sync::Mutex;
 
 pub const PAGE_SIZE: u64 = 4096;
 
-/// Upper bound on physical memory we can manage, set by the boot
-/// identity mapping.
-pub const MAX_PHYS_ADDR: u64 = 1024 * 1024 * 1024; // 1 GiB
-const MAX_FRAMES: usize = (MAX_PHYS_ADDR / PAGE_SIZE) as usize; // 262144
-const BITMAP_WORDS: usize = MAX_FRAMES / 64; // 4096 u64s = 32 KiB
+/// Base of the higher-half direct map of physical memory.
+pub const PHYS_MAP_BASE: u64 = 0xFFFF_8000_0000_0000;
+
+/// Upper bound on physical memory we manage, set by the direct map built
+/// in `boot.S` (64 GiB of 2 MiB pages).
+pub const MAX_PHYS_ADDR: u64 = 64 * 1024 * 1024 * 1024; // 64 GiB
+const MAX_FRAMES: usize = (MAX_PHYS_ADDR / PAGE_SIZE) as usize; // 16,777,216
+const BITMAP_WORDS: usize = MAX_FRAMES / 64; // 262,144 u64s = 2 MiB
+
+/// Convert a physical address inside the direct-mapped window to the
+/// kernel virtual address that aliases it.
+#[inline]
+pub fn phys_to_virt(phys: u64) -> u64 {
+    PHYS_MAP_BASE + phys
+}
 
 // Page table entry flags.
 pub const PAGE_PRESENT: u64 = 1 << 0;
@@ -118,15 +132,26 @@ pub struct FrameAllocator {
 
 impl FrameAllocator {
     pub const fn new() -> Self {
+        // Zero-initialised so the 2 MiB bitmap lives in .bss instead of
+        // bloating the kernel image. `reset` fills it with "used" during
+        // memory::init before anything is allocated.
         FrameAllocator {
-            // Start with everything marked used; init() frees what the
-            // firmware says is actually available. Failing closed like
-            // this means an unparsed region is never handed out.
-            bitmap: [u64::MAX; BITMAP_WORDS],
+            bitmap: [0; BITMAP_WORDS],
             total_frames: 0,
             used_frames: MAX_FRAMES,
             next_hint: 0,
         }
+    }
+
+    /// Failing closed: mark every frame used before freeing the ranges
+    /// the firmware says are actually available.
+    fn reset(&mut self) {
+        for word in self.bitmap.iter_mut() {
+            *word = u64::MAX;
+        }
+        self.total_frames = 0;
+        self.used_frames = MAX_FRAMES;
+        self.next_hint = 0;
     }
 
     #[inline]
@@ -235,7 +260,7 @@ pub static FRAME_ALLOCATOR: Mutex<FrameAllocator> = Mutex::new(FrameAllocator::n
 pub(crate) fn allocate_zeroed_frame() -> Option<u64> {
     let frame = FRAME_ALLOCATOR.lock().allocate()?;
     unsafe {
-        core::ptr::write_bytes(frame as *mut u8, 0, PAGE_SIZE as usize);
+        core::ptr::write_bytes(phys_to_virt(frame) as *mut u8, 0, PAGE_SIZE as usize);
     }
     Some(frame)
 }
@@ -251,9 +276,10 @@ pub struct PageTable {
 
 impl PageTable {
     /// # Safety
-    /// Only valid while `phys` is inside the identity-mapped window.
+    /// `phys` must be the physical address of a page-table frame that is
+    /// mapped in the direct-map window (all RAM up to MAX_PHYS_ADDR is).
     pub(crate) unsafe fn from_phys<'a>(phys: u64) -> &'a mut PageTable {
-        &mut *(phys as *mut PageTable)
+        &mut *(phys_to_virt(phys) as *mut PageTable)
     }
 }
 
@@ -272,6 +298,9 @@ pub enum MapError {
     /// simple mapper will not split.
     ParentIsHugePage,
     AlreadyMapped,
+    /// The address falls in a range backed by a shared kernel page table
+    /// (or the non-canonical/high half), so a user mapper must not alter it.
+    KernelReserved,
 }
 
 /// Map one 4 KiB virtual page to one 4 KiB physical frame.
@@ -482,6 +511,7 @@ pub unsafe fn init(multiboot_info_addr: u64) {
     let kernel_end = &__kernel_end as *const u8 as u64;
 
     let mut alloc = FRAME_ALLOCATOR.lock();
+    alloc.reset();
 
     // Step 1: release every region the firmware reports as usable.
     for_each_memory_region(multiboot_info_addr, |region| {

@@ -26,11 +26,12 @@ const IST_STACK_SIZE: usize = 4096 * 5;
 /// is what matters; it is never read or written through Rust.
 static mut DOUBLE_FAULT_STACK: [u8; IST_STACK_SIZE] = [0; IST_STACK_SIZE];
 
-/// Ring-0 stack used by interrupts that arrive while user code is
-/// running. The CPU loads TSS.RSP0 on a ring 3 -> ring 0 transition, so
-/// this must be a valid, writable kernel stack. User processes are
-/// currently non-preemptive, but the PIT still fires every tick and
-/// needs somewhere safe to push its interrupt frame.
+/// Ring-0 stack the TSS points at until the scheduler starts. Every
+/// user task has its own kernel stack; the scheduler rewrites
+/// TSS.RSP0 (through `set_kernel_stack`) on every task switch, so an
+/// interrupt taken in ring 3 lands on the interrupted task's own
+/// kernel stack and can be context-switched like any kernel context.
+/// This static stack is only the pre-scheduler default.
 const PRIVILEGE_STACK_SIZE: usize = 16 * 1024;
 
 #[repr(align(16))]
@@ -141,6 +142,16 @@ pub fn init() {
         set_cs(KERNEL_CODE_SELECTOR);
         load_data_segments(KERNEL_DATA_SELECTOR);
         load_tss(TSS_SELECTOR);
+    }
+}
+
+/// Point TSS.RSP0 (the ring-3 -> ring-0 privilege stack) at `top`, the
+/// top of the current task's kernel stack. Must be called with
+/// interrupts disabled, before switching to that task.
+pub fn set_kernel_stack(top: u64) {
+    unsafe {
+        let tss = &mut *core::ptr::addr_of_mut!(TSS);
+        tss.privilege_stack_table[0] = top;
     }
 }
 

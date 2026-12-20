@@ -106,12 +106,13 @@ check_long_mode:
     jmp error
 
 set_up_page_tables:
-    # L4[0] -> L3
+    # --- Low identity map (first 1 GiB, supervisor-only) -----------------
+    # L4[0] -> low L3
     mov eax, offset page_table_l3
     or eax, 0b11
     mov [page_table_l4], eax
 
-    # L3[0] -> L2
+    # L3[0] -> low L2
     mov eax, offset page_table_l2
     or eax, 0b11
     mov [page_table_l3], eax
@@ -127,6 +128,47 @@ set_up_page_tables:
     inc ecx
     cmp ecx, 512
     jne .map_l2_loop
+
+    # --- Higher-half direct physical map (64 GiB at 0xFFFF_8000_0000_0000)
+    # L4[256] -> physical-map L3
+    mov eax, offset page_table_phys_l3
+    or eax, 0b11
+    mov [page_table_l4 + 256 * 8], eax
+
+    # 64 L3 entries, each covering 1 GiB with 512 2 MiB pages.
+    # Entries are written as two 32-bit halves because this runs before
+    # long mode; physical addresses >= 4 GiB put bits in the high dword.
+    xor ecx, ecx                # gi = 0..63
+.phys_l3_loop:
+    mov eax, ecx
+    shl eax, 12                 # gi * 4096
+    add eax, offset page_table_phys_l2
+    mov esi, eax                # esi -> this GiB's L2 table
+    or eax, 0b11
+    mov [page_table_phys_l3 + ecx * 8], eax
+
+    xor edx, edx                # j = 0..511
+    mov edi, ecx
+    and edi, 3
+    shl edi, 30                 # low 32 bits of gi * 1 GiB
+.phys_l2_loop:
+    mov eax, edx
+    shl eax, 21                 # j * 2 MiB
+    or eax, edi
+    or eax, 0b10000011          # present + writable + huge page
+    mov [esi + edx * 8], eax
+    mov eax, ecx
+    shr eax, 2                  # high 32 bits of gi * 1 GiB
+    or eax, 0x80000000          # NX: direct map is data-only
+    mov [esi + edx * 8 + 4], eax
+
+    inc edx
+    cmp edx, 512
+    jne .phys_l2_loop
+
+    inc ecx
+    cmp ecx, 64
+    jne .phys_l3_loop
 
     ret
 
@@ -153,13 +195,104 @@ enable_paging:
 
     ret
 
-# al holds an ASCII error code; prints "ERR: <code>" in red on white
+# al holds an ASCII error code; prints "ERR: <code>" in red on white in
+# VGA text memory and a descriptive message on COM1, then halts.
+#
+# The VGA text write is invisible whenever GRUB has already switched the
+# display to a linear framebuffer (which it does before starting a
+# Multiboot2 kernel that requests one), so a boot failure would otherwise
+# look like a black screen. The serial line works regardless of the
+# display mode and is the primary diagnostic here.
 error:
+    mov bl, al
     mov dword ptr [0xb8000], 0x4f524f45
     mov dword ptr [0xb8004], 0x4f3a4f52
     mov dword ptr [0xb8008], 0x4f204f20
-    mov byte ptr  [0xb800a], al
+    mov byte ptr  [0xb800a], bl
+
+    call serial_init
+    mov esi, offset msg_err_prefix
+    call serial_puts
+    mov al, bl
+    call serial_putc
+    cmp bl, '0'
+    je .err_no_multiboot
+    cmp bl, '1'
+    je .err_no_cpuid
+    cmp bl, '2'
+    je .err_no_long_mode
+    mov esi, offset msg_err_unknown
+    jmp .print_detail
+.err_no_multiboot:
+    mov esi, offset msg_err_no_multiboot
+    jmp .print_detail
+.err_no_cpuid:
+    mov esi, offset msg_err_no_cpuid
+    jmp .print_detail
+.err_no_long_mode:
+    mov esi, offset msg_err_no_long_mode
+.print_detail:
+    call serial_puts
+.hang:
+    cli
     hlt
+    jmp .hang
+
+# Set up COM1 (0x3F8) for polled 115200 8N1 output.
+serial_init:
+    mov dx, 0x3F9
+    xor al, al
+    out dx, al                  # disable UART interrupts
+    mov dx, 0x3FB
+    mov al, 0x80
+    out dx, al                  # DLAB on
+    mov dx, 0x3F8
+    mov al, 1
+    out dx, al                  # divisor low = 1 (115200 baud)
+    mov dx, 0x3F9
+    xor al, al
+    out dx, al                  # divisor high = 0
+    mov dx, 0x3FB
+    mov al, 0x03
+    out dx, al                  # 8 data bits, no parity, one stop bit
+    mov dx, 0x3FA
+    mov al, 0xC7
+    out dx, al                  # enable and clear FIFOs
+    mov dx, 0x3FC
+    mov al, 0x0B
+    out dx, al                  # DTR + RTS + OUT2
+    ret
+
+# al = byte to transmit
+serial_putc:
+    push dx
+    push ax
+    mov ah, al
+    mov dx, 0x3FD
+.wait:
+    in al, dx
+    test al, 0x20               # THR empty?
+    jz .wait
+    mov dx, 0x3F8
+    mov al, ah
+    out dx, al
+    pop ax
+    pop dx
+    ret
+
+# esi = NUL-terminated string in the low identity map
+serial_puts:
+    push eax
+.next:
+    mov al, [esi]
+    test al, al
+    jz .done
+    call serial_putc
+    inc esi
+    jmp .next
+.done:
+    pop eax
+    ret
 
 .section .bss
 .balign 4096
@@ -169,6 +302,12 @@ page_table_l3:
     .skip 4096
 page_table_l2:
     .skip 4096
+# Higher-half physical map: one PDPT plus 64 L2 tables (64 GiB of 2 MiB
+# pages at 0xFFFF_8000_0000_0000).
+page_table_phys_l3:
+    .skip 4096
+page_table_phys_l2:
+    .skip 4096 * 64
 stack_bottom:
     .skip 4096 * 4
 stack_top:
@@ -187,3 +326,15 @@ gdt64_end:
 gdt64_pointer:
     .word gdt64_end - gdt64 - 1
     .quad gdt64
+
+# Boot-stub diagnostic messages (plain ASCII, printed on COM1).
+msg_err_prefix:
+    .asciz "\r\nXDOS-BOOT-ERROR: code "
+msg_err_no_multiboot:
+    .asciz " - Multiboot2 boot magic missing; boot the ISO with GRUB 'multiboot2'\r\n"
+msg_err_no_cpuid:
+    .asciz " - CPUID is not supported; Xdos needs an x86_64 CPU\r\n"
+msg_err_no_long_mode:
+    .asciz " - CPU Long Mode (x86_64) not available. In VirtualBox create a 64-bit VM (ostype Other_64) and run: VBoxManage modifyvm <vm> --x86-pae=on --x86-long-mode=on\r\n"
+msg_err_unknown:
+    .asciz " - unknown boot error\r\n"

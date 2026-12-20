@@ -11,15 +11,25 @@ Boot sequence
 1. **GRUB2 boot menu** - `grub.cfg` plus the generated theme in
    `boot/grub/theme/` (1024x768 PNG background, 9-slice menu/selection/
    terminal-box pixmaps, countdown progress bar, `Unifont Regular 16` text).
-   The menu offers *Xdos OS 0.3.1 - Graphical Desktop*, *Reboot* and
+   The menu offers *Xdos OS 0.3.2 - Graphical Desktop*, *Reboot* and
    *Shut Down* and times out after 5 seconds. GRUB loads the kernel as a
    Multiboot2 image and supplies a 1024x768 linear framebuffer with the
    nearest colour depth the firmware supports (`depth = 0` in the header).
 2. **`boot/boot.S`** - GRUB loads this at 1 MiB in 32-bit protected mode.
    It stashes the Multiboot2 info pointer from `ebx` (CPUID clobbers `ebx`,
    so this happens first), verifies Multiboot2/CPUID/long-mode support,
-   identity-maps the first 1 GiB with 2 MiB pages, enables PAE + long mode +
-   paging, and far-jumps to 64-bit code.
+   builds the initial page tables, enables PAE + long mode + paging and
+   far-jumps to 64-bit code. The page tables contain:
+   - a low 1 GiB identity map with 2 MiB pages (supervisor-only; keeps the
+     kernel image at 1 MiB addressable during early boot), and
+   - a 64 GiB higher-half direct map of physical memory at
+     `PHYS_MAP_BASE = 0xFFFF_8000_0000_0000` (64 x 1 GiB L3 entries, 512
+     NX 2 MiB pages each, built with 32-bit writes before long mode).
+
+   If a prerequisite fails, the error path configures COM1 (115200 8N1)
+   and prints `XDOS-BOOT-ERROR: code <c> - <description>` (code 0 missing
+   Multiboot2 magic, 1 no CPUID, 2 long mode unavailable, with a VirtualBox
+   hint) in addition to the legacy VGA text write.
 3. **`boot/long_mode_start.S`** - reloads segment registers, puts the
    Multiboot2 pointer in `rdi`, calls `kernel_main`.
 4. **`src/lib.rs`** - brings up subsystems in dependency order: GDT (the
@@ -34,7 +44,10 @@ Boot sequence
    Two counter tasks (`counter-A`, `counter-B`) are always spawned to prove
    preemptive switching on serial, then `scheduler::start()` masks
    interrupts, publishes the first task and switches; the first task's
-   trampoline enables interrupts with `sti`.
+   trampoline enables interrupts with `sti`. Every task owns a 16 KiB
+   kernel stack (guard page after it); `activate_task()` points TSS.RSP0,
+   the SYSCALL kernel-stack slot and CR3 at the incoming task before each
+   switch.
 
 
 What works
@@ -42,33 +55,33 @@ What works
 
 | Subsystem | File | Notes |
 |---|---|---|
-| Boot to long mode | `boot/boot.S` | Multiboot2, CPUID checks, 1 GiB identity map, PAE + long mode |
+| Boot to long mode | `boot/boot.S` | Multiboot2, CPUID checks, low 1 GiB identity map + 64 GiB higher-half direct map, PAE + long mode, COM1 boot-error diagnostics |
 | GRUB theme | `grub.cfg`, `boot/grub/theme/`, `tools/gen-grub-theme.py` | Branded BIOS + UEFI menu, logo, countdown bar |
-| GDT + TSS | `src/gdt.rs` | Ring-0/ring-3 segments, double-fault IST stack and a 16 KiB TSS RSP0 privilege stack for interrupts taken from ring 3 |
-| Interrupts (IDT) | `src/interrupts.rs` | Divide-by-zero, breakpoint, invalid opcode, GPF, page fault, double fault |
+| GDT + TSS | `src/gdt.rs` | Ring-0/ring-3 segments, double-fault IST stack; TSS RSP0 is updated per task (`set_kernel_stack`) |
+| Interrupts (IDT) | `src/interrupts.rs` | Divide-by-zero, breakpoint, invalid opcode, GPF, page fault, double fault; ring-3 faults terminate only the faulting process |
 | PIC remapping | `src/pic.rs` | Moves IRQs off the exception vectors to 0x20-0x2F |
-| Timer | `src/pit.rs` | PIT at 100 Hz; uptime counter and `sleep_ms` |
+| Timer | `src/pit.rs` | PIT at 100 Hz; uptime counter, `sleep_ms`, preemption tick |
 | Keyboard | `src/keyboard.rs` | PS/2 scancode set 1, shift + caps lock, arrow-key (E0) decoding, held-key tracking, key ring buffer |
 | Mouse | `src/mouse.rs` | Polled PS/2 aux-port packets, bounds-clamped position and button state |
-| Physical memory | `src/memory.rs` | Multiboot2 memory map parsing, bitmap frame allocator (alloc **and** free) |
-| Virtual memory | `src/memory.rs` | 4 KiB page mapper, table walking, address translation, page-table-based `user_range_ok` validation |
-| Kernel heap | `src/allocator.rs` | Linked-list allocator with coalescing; `Box`, `Vec`, `String` all work |
+| Physical memory | `src/memory.rs` | Multiboot2 memory map parsing, bitmap frame allocator over up to 64 GiB (16,777,216 frames, 2 MiB `.bss` bitmap), `phys_to_virt` direct-map aliasing, alloc **and** free |
+| Virtual memory | `src/memory.rs`, `src/address_space.rs` | 4 KiB page mapper over the direct map, table walking, translation, `user_range_ok`, owned-frame address spaces with teardown and `KernelReserved` guard |
+| Kernel heap | `src/allocator.rs` | Fixed 1 MiB linked-list allocator with coalescing; `Box`, `Vec`, `String` all work |
 | Output | `src/vga_buffer.rs`, `src/serial.rs`, `src/framebuffer.rs` | `println!` to VGA text + framebuffer console + COM1; `serial_println!` to COM1 only |
-| Framebuffer | `src/boot_info.rs`, `src/framebuffer.rs` | Multiboot2 framebuffer tag parsing, 16/24/32 bpp direct-RGB encoding, fast span/rect fills |
+| Framebuffer | `src/boot_info.rs`, `src/framebuffer.rs` | Multiboot2 framebuffer tag parsing, direct-map alias for the physical framebuffer, 16/24/32 bpp direct-RGB encoding, fast span/rect fills |
 | Framebuffer console | `src/framebuffer.rs`, `src/font.rs` | 80x25 boot console below a boot title bar, mirrored until the splash starts |
 | GUI toolkit | `src/gui/draw.rs` | `Canvas` with clipping, rects/rounded rects, gradients, lines, circles, text and the Xdos logo |
 | Boot splash + cursor | `src/gui/mod.rs` | Progress splash, 12x19 arrow cursor with drop shadow, launch queue |
 | Desktop compositor | `src/gui/desktop.rs` | Wallpaper, icons, panel/start menu, window manager, event loop |
 | Applications/games | `src/apps/` | Terminal, Files, Notepad, Calculator, About; Snake, Pong, Tic-Tac-Toe, 2048 |
-| Shell | `src/shell.rs` | Shared command engine for the desktop Terminal and text fallback |
-| Scheduler | `src/scheduler.rs`, `src/task.rs`, `boot/context_switch.S` | Round-robin preemptive tasks, context switch, per-task CR3, `exit_current_user` retirement trampoline |
+| Shell | `src/shell.rs` | Shared command engine for the desktop Terminal and text fallback; calls `reap_pending()` |
+| Scheduler | `src/scheduler.rs`, `src/task.rs`, `boot/context_switch.S` | Round-robin preemptive kernel **and** user tasks, per-task CR3 and 16 KiB kernel stacks, `REAP_QUEUE`/`reap_pending`, `exit_current_user` retirement, ring-3 fault termination |
 | PCI | `src/pci.rs` | 32-bit config-space scan and device list |
-| Filesystem | `src/vfs/` | In-memory ramfs mounted at `/`, seeded with `readme.txt`, `motd.txt`, `notes.txt` and `hello.exe` |
+| Filesystem | `src/vfs/` | In-memory ramfs mounted at `/`, seeded with `readme.txt`, `motd.txt`, `notes.txt` and `hello.exe`; dev fixtures only with Cargo feature `test-fixtures` |
 | IPC | `src/ipc.rs` | 32-slot message queue |
-| Syscalls | `src/syscall.rs`, `boot/syscall_entry.S` | `syscall`/`sysret` entry with full argument restore; core syscalls plus Win console syscalls `0x100`-`0x102` |
-| PE32+ loader | `src/pe.rs` | Minimal AMD64 console `.exe` loader, import parser/IAT patcher, user API thunk page |
-| Win64 shim | `src/win32.rs` | Captured console output/exit status for `GetStdHandle`, `WriteFile`, `ExitProcess` |
-| ELF / processes | `src/elf.rs`, `src/process.rs`, `src/address_space.rs` | Legacy ELF loader and per-process private page tables, stack and ring-3 launch |
+| Syscalls | `src/syscall.rs`, `boot/syscall_entry.S` | `syscall`/`sysret` entry with per-task kernel stack and full argument restore; core syscalls plus Win syscalls `0x100`-`0x107` |
+| PE32+ loader | `src/pe.rs` | Sparse AMD64 console `.exe` loader, base relocations, 8-import IAT patcher, user API thunk page |
+| Win64 shim | `src/win32.rs`, `src/process.rs` | Captured console output/exit status, process heap (`HeapAlloc`/`HeapFree`) and `VirtualAlloc`/`VirtualFree` state for the 8 `KERNEL32.DLL` functions |
+| ELF / processes | `src/elf.rs`, `src/process.rs`, `src/address_space.rs` | Legacy ELF loader and per-process private page tables, 1 MiB stack and ring-3 launch |
 
 
 Rendering and output
@@ -167,42 +180,102 @@ PE32+ `.exe` loader and ring-3 user mode
 
 The shell command `run <file.exe>` (or typing the `.exe` name directly)
 reads the file from ramfs, calls `win32::reset()` and `Process::spawn_pe`,
-then waits in a `hlt` loop until the program exits. Kernel tasks keep
-running on timer ticks while the desktop waits.
+then waits in a `hlt` loop until the program exits or is terminated. Kernel
+tasks, including the desktop, keep running on timer ticks while the shell
+waits; user tasks are timer-preempted too. `spawn_pe` and `shell::execute`
+call `scheduler::reap_pending()` so dead processes from earlier runs are
+freed.
 
-- **Address space**: `AddressSpace::new` allocates a fresh L4, copies the
-  kernel's higher-half entries, gives the process a private copy of the low
-  512 GiB L3, and sets `PAGE_USER` on L4[0]. Intermediate page-table entries
-  allocated for user mappings also carry `PAGE_USER`; kernel leaf mappings
-  remain supervisor-only. Every process therefore gets isolated user
-  mappings without disturbing the kernel or another process.
-- **PE loading (`src/pe.rs`)**: validates the DOS `MZ` header, PE
-  signature, AMD64 machine (`0x8664`), PE32+ optional header (`0x020B`),
-  console subsystem (CUI, 3), section alignment (page multiple),
-  `SizeOfImage` (<= 32 MiB), image base (>= 4 GiB, page-aligned, below
-  128 TiB) and entry point. Pages covering `[ImageBase, ImageBase +
-  SizeOfImage)` are mapped user-writable and executable only if an
-  executable section overlaps the page; pages are zero-filled, headers and
-  section raw data are copied, then the import directory is parsed.
+- **Address space (`src/address_space.rs`)**: `AddressSpace::new` allocates
+  a fresh L4, copies the kernel's higher-half entries, allocates a private
+  copy of the low 512 GiB L3 and copies only `L3[0]` (the low 1 GiB
+  supervisor identity map) into it, and sets `PAGE_USER` on L4[0]. Every
+  mapping allocates private intermediate tables and user data frames, all
+  recorded in `owned_frames` (L4, private L3, intermediate tables, leaf
+  frames). `MapError::KernelReserved` (and `ParentIsHugePage` in the low
+  1 GiB) prevents the user mapper from modifying shared kernel tables, huge
+  pages or high-half mappings. `Drop` unmaps and returns every owned frame
+  to the frame allocator; `free_user_page` / `free_user_range` unmap and
+  free individual owned pages for `VirtualFree`. Temporary address-space
+  copies (`write_bytes`, `read_bytes`, `zero_bytes`, `PE` loading) go
+  through `with_active`, which disables interrupts and loads the target CR3
+  briefly. `write_cr3` is deliberately compiled without `options(nomem)`
+  (see `src/cpu.rs`) so the compiler cannot move memory accesses across a
+  CR3 switch; `read_cr3` keeps `nomem`.
+- **PE loading (`src/pe.rs`)**: validates the DOS `MZ` header, PE signature,
+  AMD64 machine (`0x8664`), PE32+ optional header (`0x020B`), console
+  subsystem (CUI, 3), page-multiple section alignment, `SizeOfImage` (<= 1
+  GiB), up to 96 sections, at most 128 MiB of mapped bytes, an entry point
+  inside the image, and usable headers. Mapping is **sparse**: only pages
+  covered by the headers or a section's virtual span are backed; virtual
+  gaps between sections are never mapped. Pages get user permissions and
+  `NX` unless an executable section overlaps them. Headers and raw section
+  data are copied in, and zero-fill (`.bss`/virtual-tail) bytes are
+  eagerly zero-mapped within the mapped-byte cap.
+- **Base relocations and image base**: `IMAGE_REL_BASED_ABS`, `HIGH`,
+  `LOW`, `HIGHLOW` and `DIR64` entries (up to 1,000,000 fixups) in the base
+  relocation directory are applied when the image is relocated. The loader
+  keeps the preferred base when it is page-aligned, at least 4 GiB, keeps
+  the whole image inside the user half and does not collide with the fixed
+  user regions (stack, API thunk page, process heap). Otherwise it relocates
+  to `DEFAULT_RELOCATED_BASE = 0x1_4000_0000`; if the image has no usable
+  relocation table (`IMAGE_FILE_RELOCS_STRIPPED` or missing directory) the
+  load fails with `RelocationRequired`. The shell appends
+  `, relocated from 0x... (N fixups)` to the PE metadata line.
 - **Imports and thunks**: only `KERNEL32.DLL` is accepted, and only
-  hint/name imports of `GetStdHandle`, `WriteFile` and `ExitProcess`
-  (ordinals are rejected). A user page at `STUB_BASE = 0x70000000` holds
-  32-byte-spaced thunks that marshal Win64 arguments (`RCX`, `RDX`, `R8`,
-  `R9`) into Xdos syscall registers and issue `syscall`. The loader patches
-  the image's IAT entries to point at these stubs.
-- **Stack and entry**: a 64 KiB user stack is mapped at
-  `[0x7FFF0000, 0x80000000)` (top 2 GiB, above the kernel's 1 GiB huge-page
-  identity map). `entry_rsp = stack_top - 8` gives the `RSP % 16 == 8`
-  alignment Win64 functions expect at entry.
+  hint/name imports (ordinals are rejected) of the eight supported
+  functions: `GetStdHandle`, `WriteFile`, `ExitProcess`, `GetProcessHeap`,
+  `HeapAlloc`, `HeapFree`, `VirtualAlloc` and `VirtualFree` (up to 64
+  import descriptors, 256 imports per DLL). A user page at
+  `STUB_BASE = 0x70000000` holds 32-byte-spaced x86_64 thunks that marshal
+  Win64 arguments (`RCX`, `RDX`, `R8`, `R9`) into Xdos syscall registers
+  and issue `syscall`. The loader patches the image's IAT entries to point
+  at these stubs.
+- **Stack and entry**: a **1 MiB user stack** is mapped at
+  `[0x7FF00000, 0x80000000)` (256 pages, top 2 GiB, above the kernel's
+  1 GiB identity map). `entry_rsp = stack_top - 8`, giving the
+  `RSP % 16 == 8` alignment Win64 functions expect at entry.
 - **Ring 3 and syscalls**: the user task has `TaskKind::User` and its
   private CR3. Its trampoline loads the CR3 and data segments and `iretq`s
-  to `0x33:entry` with `0x2B` stack segment. On `syscall`, SFMASK clears IF
-  and `boot/syscall_entry.S` saves `rcx`/`r11` plus all six argument
+  to `0x33:entry` with `0x2B` stack segment. On `syscall`, SFMASK clears
+  IF and `boot/syscall_entry.S` stashes the user RSP in
+  `SYSCALL_SCRATCH_RSP`, loads `SYSCALL_KERNEL_STACK_TOP` (the task's own
+  kernel stack), builds the syscall frame there, saves all argument
   registers, calls `syscall_dispatch`, restores the argument registers and
-  user `rcx`/`r11`, and returns with `sysretq` (CS `0x33`, SS `0x2B`).
-  Interrupts taken while in ring 3 use the TSS RSP0 privilege stack; the
-  timer handler returns without preempting a `User` task today.
-- **Win syscalls**:
+  user `rcx`/`r11`/RSP, and returns with `sysretq` (CS `0x33`, SS `0x2B`).
+  `SYSCALL_SCRATCH_RSP` is safe because IF is cleared for the first
+  instructions and no other context can run on this CPU until the task is
+  switched back in.
+- **Per-task kernel stacks and preemption**: every `Task` owns a 16 KiB
+  kernel stack (4 pages plus an unmapped guard page) at
+  `TASK_STACK_REGION_BASE` and stores `kernel_stack_top`. Before every
+  switch (in `scheduler::start`, `on_timer_tick` and when preempting user
+  tasks), `activate_task()` points `TSS.RSP0`, the
+  `SYSCALL_KERNEL_STACK_TOP` slot and CR3 at the incoming task.
+  `on_timer_tick` no longer skips `TaskKind::User`: user tasks take part in
+  the 100 Hz round-robin, their interrupt frame is pushed on their own
+  kernel stack via TSS RSP0, and resuming them returns through `iretq`.
+  `sys_yield` enables interrupts before `hlt` because SYSCALL masked IF.
+- **Fault isolation**: handlers for `#DE`, `#UD`, `#GP`, `#PF` and `#DF`
+  check the interrupted CS RPL (`is_user_frame`). Kernel-mode faults still
+  panic; ring-3 faults call `terminate_user_fault`, which logs
+  `[xdos] user process fault (pid N, task 'name'): <reason> at rip 0x...`
+  to COM1, records exit code 139 via `win32::finish`, and calls
+  `exit_current_user()`. Only the faulting process dies; the waiting shell
+  prints exit code 139 and the captured output, and the desktop continues.
+- **Exiting and reaping**: the exiting task runs on its own CR3 and kernel
+  stack, which must not be freed underneath it. `exit_current_user()` queues
+  `(Process, kernel_stack_base)` in `REAP_QUEUE`, loads the next task's
+  kernel stack/CR3 and switches via `xdos_exit_to_next` /
+  `context_switch`; it never returns to the exiting process.
+  `reap_pending()` runs with interrupts disabled from `shell::execute`,
+  `syscall_dispatch`, `exit_current_user` and spawn paths (always after the
+  dying task has switched off its CR3 and stack), drops the `Process`
+  (`Box::from_raw`, running `AddressSpace::drop` and freeing all owned
+  frames) and unmaps the task's kernel stack pages. Kernel-stack allocation
+  rolls back partially mapped pages on failure; a failed `spawn_user_process`
+  drops the `Process` box so nothing leaks.
+- **Win syscalls (`src/syscall.rs`, `src/process.rs`)**:
   - `0x100 GetStdHandle(which)`: matches the low 32 bits of `-11` (stdout
     -> 1), `-10` (stderr -> 2), `-12` (stdin -> 0).
   - `0x101 WriteFile(handle, buf, len, written_ptr)`: accepts handles 1/2,
@@ -212,72 +285,129 @@ running on timer ticks while the desktop waits.
     Terminal), validates and stores the `u32` byte count through
     `written_ptr` when non-null, and returns the count.
   - `0x102 ExitProcess(code)` / `SYS_EXIT`: `win32::finish` records the
-    exit code and sets the done flag, then `scheduler::exit_current_user`
-    drops the user task (and its address space/process) and switches to
-    the next ready kernel task.
-- **Exiting safely**: the exiting task runs on its own CR3 and user stack,
-  which the kernel root table does not map. `xdos_exit_to_next` therefore
-  moves to a small static trampoline stack present in both address spaces,
-  loads the target CR3 (the saved kernel CR3 for kernel tasks) and calls
-  `context_switch`. The waiting shell resumes, prints the exit code and
-  captured output, and the desktop continues normally.
+    exit code and sets the done flag, then `exit_current_user()` retires
+    the task.
+  - `0x103 GetProcessHeap()` -> opaque handle `WIN32_PROCESS_HEAP = 1`
+    for user callers (0 otherwise).
+  - `0x104 HeapAlloc(heap, flags, bytes)`: requires the process heap handle;
+    accepts flags `0` or `HEAP_ZERO_MEMORY` (`0x8`), rounds sizes to 16
+    bytes, allocates first-fit from the coalescing free list or bumps the
+    heap frontier in `[0x90000000, 0xC0000000)` (768 MiB), lazily maps
+    only needed pages writable/NX, zeroes pages on `HEAP_ZERO_MEMORY`,
+    rolls back on failure and returns 0 (NULL) on errors.
+  - `0x105 HeapFree(heap, flags, ptr)`: `flags` must be 0; removes `ptr`
+    from the live-block map, returns the block to the free list and
+    coalesces adjacent free blocks with the same sort order. Freed blocks
+    stay mapped until the process exits.
+  - `0x106 VirtualAlloc(addr, size, alloc_type, protect)`: supports
+    `MEM_RESERVE` and/or `MEM_COMMIT` (plus ignored `MEM_WRITE_WATCH`);
+    page-aligns the size; reserve is capped at 1 GiB per call and commit at
+    128 MiB per call. With `addr == NULL` a fresh reservation is found
+    starting at `0x2000_0000_0000` (skipping existing reservations and
+    mapped pages) and optionally committed. With an explicit address the
+    range must be page-aligned, at least 4 GiB and inside the user limit;
+    `MEM_RESERVE` requires a fresh non-overlapping range (rejecting overlap
+    with existing mappings, reservations **and** the process heap
+    `[0x90000000, 0xC0000000)`), while `MEM_COMMIT` without reserve must
+    lie inside an existing reservation. `PAGE_*` protections map to
+    writable/executable/NX combinations (READONLY, READWRITE/WRITECOPY,
+    EXECUTE/EXECUTE_READ, EXECUTE_READWRITE/EXECUTE_WRITECOPY). Returns the
+    base address or 0.
+  - `0x107 VirtualFree(addr, size, free_type)`: `MEM_DECOMMIT` requires a
+    page-aligned range inside a reservation and unmaps/frees those owned
+    user pages while keeping the reservation; `MEM_RELEASE` requires
+    `size == 0` and `addr` equal to a reservation base, then unmaps/frees
+    its pages and removes the reservation.
 
-**Limitations:** no base relocations (the preferred `ImageBase` is
-required), no TLS, SEH, threads, heap allocation APIs, DLL loading, file
-APIs, GUI Win32 or registry. The bundled `hello.exe` is built by
-`tools/make-demo-exe.py` as a freestanding 2,560-byte PE32+ console image
-at `0x140000000` with only those three imports. Full Windows applications
-(Chrome, VS Code, games, etc.) are far beyond this minimal loader.
+**Limitations:** the loader remains a freestanding console loader, not a
+Win32/NT subsystem. There is no TLS, SEH, threads, dynamic DLL loading,
+file APIs, registry, GUI Win32 or process-creation API; imports are
+restricted to the 8 `KERNEL32.DLL` functions above and must be by name.
+Heap blocks are recycled in-process but their pages are returned to the
+frame allocator only at process exit; `VirtualAlloc` commits pages eagerly
+within its per-call cap (no demand paging or swap). Only one user process
+runs at a time from the shell (although it is preempted by kernel tasks).
+The bundled `hello.exe` is built by `tools/make-demo-exe.py` as a
+freestanding 2,560-byte PE32+ console image at `0x140000000` with three
+imports. The regression fixtures (`reloc.exe`, `bigbss.exe`, `memapi.exe`,
+`crash.exe`, `spin.exe`) are built by `tools/make-test-exes.py` and embedded
+only in `-TestFixtures` development builds. Full Windows applications
+(Chrome, VS Code, games, etc.) are far beyond this loader.
 
 
 Memory layout
 -------------
 
-- The boot stub identity-maps the first 1 GiB using 2 MiB huge pages, so
-  physical addresses equal virtual addresses inside that window and
-  page-table frames can be dereferenced directly.
-- The frame allocator is a bitmap covering up to 1 GiB (262144 frames,
-  32 KiB of bitmap).
-- The kernel heap is a fixed 1 MiB window mapped at boot at
-  `0x4444_4444_0000`; kernel task stacks (16 KiB each, plus a guard page)
-  live in a supervisor-only region based at `0x5555_5555_0000`.
-- User mappings live in the private low L3 copy of each process:
-  - API thunk page: `0x7000_0000` (1.75 GiB);
-  - user stack: `0x7FFF_0000`-`0x8000_0000` (top 64 KiB below 2 GiB);
-  - PE image: at the preferred image base >= 4 GiB (demo at
-    `0x14000_0000`, mapped through `0x14000_4000`).
+- **Low identity map:** `0x0`-`0x4000_0000` (first 1 GiB) is mapped 1:1
+  with 2 MiB supervisor-only, writable huge pages by `boot/boot.S` so the
+  kernel image at 1 MiB stays addressable during early boot and the kernel
+  can run at low addresses. These huge pages are never split for user
+  mappings (`ParentIsHugePage`).
+- **Higher-half direct map:** `0xFFFF_8000_0000_0000`-`0xFFFF_8010_0000_0000`
+  (64 GiB) maps all physical memory with 2 MiB NX huge pages;
+  `memory::phys_to_virt(phys)` returns `PHYS_MAP_BASE + phys`. Page-table
+  frames, allocated/zeroed frames and the framebuffer are accessed through
+  this window rather than their physical addresses.
+- **Frame allocator bitmap:** 16,777,216 bits = 2 MiB, stored in `.bss` so
+  it does not grow the kernel ELF; `memory::init` resets it to all-used and
+  then frees the usable Multiboot2 regions up to `MAX_PHYS_ADDR` (64 GiB).
+  Boot page tables for the direct map (one 4 KiB PDPT plus 64 x 4 KiB L2
+  tables) also live in `.bss`.
+- **Kernel heap:** fixed 1 MiB window mapped at boot at `0x4444_4444_0000`.
+- **Kernel task stacks:** 16 KiB (4 pages) plus one unmapped guard page per
+  task in a supervisor-only region based at `0x5555_5555_0000`; allocated
+  on demand, freed after the task has been switched off its stack.
+- **User mappings** live below `0x8000_0000_0000` in each process's private
+  low L3 copy:
+  - API thunk page: `0x7000_0000` (1.75 GiB, one page);
+  - user stack: `0x7FF0_0000`-`0x8000_0000` (1 MiB, 256 pages, top 2 GiB);
+  - process heap: `0x9000_0000`-`0xC000_0000` (768 MiB arena, lazily mapped);
+  - PE image: preferred base when usable (`>= 0x1_0000_0000`), otherwise
+    the relocated default `0x1_4000_0000`;
+  - `VirtualAlloc` reservations: explicit page-aligned user addresses
+    (`>= 0x1_0000_0000`), or NULL-base search starting at
+    `0x2000_0000_0000` and growing upward below `0x8000_0000_0000`.
+
   The 1-2 GiB range between the kernel identity window and the stack is
-  available for normal 4 KiB user mappings. The 1 GiB boot identity window
-  itself remains supervisor-only covered by 2 MiB huge pages and is not
-  split for user pages.
+  available for normal 4 KiB user mappings (the API thunk page lives
+  there). The low 1 GiB stays covered by supervisor huge pages and is not
+  available to user space.
 
 
 Known limitations
 -----------------
 
-- **1 GiB memory ceiling.** The frame allocator only manages memory inside
-  the boot identity map, because page tables are dereferenced directly at
-  their physical addresses. Going beyond this means extending the boot
-  mapping or moving to a higher-half kernel with a physical-memory offset
-  mapping.
+- **Memory is addressable up to 64 GiB, not beyond.** The boot direct map
+  and frame allocator cover 64 GiB of physical memory; RAM above that is
+  ignored. Usable RAM is bounded by the firmware memory map and test
+  machine (256 MiB and 2 GiB in QEMU, 512 MiB in VirtualBox were verified).
+  There is no memory hotplug, NUMA or high-memory remapping.
 - **`active_level4_table()` hands out `&'static mut` repeatedly**, which is
   technically aliasing UB. It is a pragmatic bring-up shortcut and works in
   practice, but it is not sound and is tracked as technical debt.
 - **No APIC, no SMP.** The PIC and PIT are single-core legacy hardware.
-  Multiprocessing needs the APIC and IO-APIC.
+  Multiprocessing needs the APIC and IO-APIC. All cores (one, currently)
+  run with interrupts disabled inside address-space `with_active` sections.
 - **Keyboard is US layout** and decodes scancode set 1 only. Arrow keys
   and their held state are supported; there is no full international
   layout or AltGr handling.
 - **Mouse is polled, not interrupt-driven**, and uses raw PS/2 counts
   without acceleration, scaling or scroll-wheel support. It is a PS/2
   mouse only (no USB HID or virtio input).
-- **The heap is fixed at 1 MiB** and cannot grow.
+- **The kernel heap is fixed at 1 MiB** and cannot grow. Process memory is
+  separate (process heap arena and `VirtualAlloc`), but there is no swap or
+  demand paging and `VirtualAlloc` commits eagerly within its 128 MiB
+  per-call limit.
+- **Process heap pages are not freed individually.** `HeapFree` recycles
+  blocks inside the 768 MiB arena; mapped pages return to the frame
+  allocator only when the process exits.
 - **Software compositor only.** Everything is rendered to a single linear
-  framebuffer with no hardware acceleration, double buffering or vsync:
-  full-screen redraws are expensive under pure emulation (TCG), and screen
-  tearing is possible. Clock ticks avoid full redraws, app updates are
-  throttled, and 0.2.1 added span-based circles plus visible-strip-only
-  shadows, which keeps the desktop usable.
+  framebuffer (accessed through the direct map) with no hardware
+  acceleration, double buffering or vsync: full-screen redraws are
+  expensive under pure emulation (TCG), and screen tearing is possible.
+  Clock ticks avoid full redraws, app updates are throttled, and 0.2.1
+  added span-based circles plus visible-strip-only shadows, which keeps the
+  desktop usable.
 - **Clock is uptime, not wall time.** The panel shows `UP hh:mm:ss` from
   the PIT; there is no RTC driver or timezone support.
 - **In-memory filesystem.** ramfs and Notepad contents are lost on reboot;
@@ -287,22 +417,24 @@ Known limitations
   resolutions are handled by clipping/window-size limits, but the layout
   and theme were tuned for 1024x768. Unsupported or absent linear
   framebuffers fall back to the text-mode shell.
-- **Minimal `.exe` compatibility only.** The PE32+ loader handles small
-  freestanding console executables at a fixed preferred image base (>= 4
-  GiB), importing only `GetStdHandle`, `WriteFile` and `ExitProcess` from
-  `KERNEL32.DLL`. It is not Wine or a Win32/NT subsystem: there are no
-  relocations, DLLs, threads, heaps, GUI, registry, or real Windows apps.
-  Chrome, VS Code and similar applications will not run; the built-in Files
-  app covers basic file management over ramfs.
+- **Minimal `.exe` compatibility only.** The PE32+ loader handles
+  freestanding console executables up to 1 GiB `SizeOfImage` / 128 MiB
+  mapped bytes, with ABS/HIGH/LOW/HIGHLOW/DIR64 relocations and only eight
+  `KERNEL32.DLL` imports by name. It is not Wine or a Win32/NT subsystem:
+  there are no threads, TLS, SEH, DLLs, file APIs, GUI, registry or
+  userland process-creation ABI. Chrome, VS Code and similar applications
+  will not run; the built-in Files app covers basic file management over
+  ramfs.
 - **No disk or USB storage.** Files live in ramfs seeded at build time
   (including `assets/exe/hello.exe` embedded with `include_bytes!`), so
   other `.exe` files can only be tried by embedding/adding them to ramfs.
-- **User processes are not preempted.** The scheduler's timer tick leaves a
-  `TaskKind::User` task running until it calls `ExitProcess`; only one user
-  process is run at a time by the shell. Kernel tasks continue around the
-  waiting desktop. Ring-3 general-protection/page faults panic the kernel
-  rather than terminating just the process, and there is no process
-  creation API for userland yet.
+  Regression fixtures are gated behind the `test-fixtures` Cargo feature
+  and must not be included in release images.
+- **One user process at a time, single CPU.** User processes are preempted
+  by the timer alongside kernel tasks and ring-3 faults terminate only the
+  faulting process (exit code 139), but the shell runs one `.exe` to
+  completion before starting another, there is no `waitpid`/job API, and
+  there is no SMP.
 
 
 Next steps
@@ -310,17 +442,19 @@ Next steps
 
 The natural order from here:
 
-1. **More user-mode ABI** - grow the syscall surface (heap/`VirtualAlloc`,
-   more `KERNEL32` functions, relocations and a simple DLL loader) and add
-   a tiny userland toolchain/test suite. Real Windows apps remain far out
-   of scope, but more small PE demos can be supported incrementally.
+1. **More user-mode ABI** - add threads/TLS and SEH, grow the `KERNEL32`
+   surface beyond the 8 functions, support named imports from more DLLs and
+   a simple DLL loader, add a process-creation API and a tiny userland
+   toolchain/test suite. Real Windows apps remain far out of scope, but
+   more small PE programs can be supported incrementally.
 2. **Persistent storage** - a block driver and simple on-disk filesystem on
    top of the ramfs VFS layer, so `.exe` files and user data can be loaded
    from disk instead of being embedded.
 3. **More hardware** - bind the e1000 NIC found by PCI, PS/2 mouse IRQs,
    RTC wall clock, and USB/virtio input.
-4. **Graphics polish** - damaged-rectangle-only compositing, double
-   buffering, more scalable fonts and theme assets.
+4. **Memory and graphics polish** - grow the kernel heap beyond 1 MiB,
+   return freed process-heap pages early, damaged-rectangle-only
+   compositing, double buffering, more scalable fonts and theme assets.
 
 Adding C modules is also straightforward whenever you want them: a `build.rs`
 using the `cc` crate compiles `csrc/*.c` freestanding, and Rust calls in

@@ -22,11 +22,49 @@ use crate::sync::Mutex;
 use crate::task::{Task, TaskState};
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
+use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 /// Kernel root page table captured before the first user address space
 /// is activated. Tasks with `cr3 == 0` switch back to this table.
 static KERNEL_CR3: AtomicU64 = AtomicU64::new(0);
+
+/// Exited user tasks waiting for their address space and kernel stack
+/// to be torn down. Once a task has switched away, its old CR3 is inactive
+/// and its kernel stack is no longer in use, so syscall/exit/spawn context
+/// can free both. Reaping runs with interrupts disabled to keep those
+/// frees atomic with respect to preemption.
+static REAP_QUEUE: Mutex<Vec<(usize, u64)>> = Mutex::new(Vec::new());
+
+fn queue_reap(process: *mut Process, stack_base: u64) {
+    if process.is_null() && stack_base == 0 {
+        return;
+    }
+    REAP_QUEUE.lock().push((process as usize, stack_base));
+}
+
+/// Free the address spaces, user frames and kernel stacks of processes
+/// that have exited. Safe to call from any task context whose CR3 and
+/// kernel stack are not among those queued.
+pub fn reap_pending() {
+    crate::cpu::without_interrupts(|| loop {
+        let item = {
+            let mut q = REAP_QUEUE.lock();
+            q.pop()
+        };
+        let Some((process, stack_base)) = item else {
+            break;
+        };
+        if process != 0 {
+            unsafe {
+                drop(Box::from_raw(process as *mut Process));
+            }
+        }
+        if stack_base != 0 {
+            crate::task::release_kernel_stack(stack_base);
+        }
+    });
+}
 
 struct SchedulerState {
     /// Tasks waiting for a turn. The running task is deliberately not
@@ -54,7 +92,15 @@ pub fn spawn(
     entry: extern "C" fn(u64) -> !,
     arg: u64,
 ) -> Result<(), MapError> {
-    spawn_with_pid(0, name, entry, arg, TaskKind::KernelThread, 0)
+    spawn_with_pid(
+        0,
+        name,
+        entry,
+        arg,
+        TaskKind::KernelThread,
+        0,
+        core::ptr::null_mut(),
+    )
 }
 
 pub fn spawn_with_pid(
@@ -64,12 +110,15 @@ pub fn spawn_with_pid(
     arg: u64,
     kind: TaskKind,
     cr3: u64,
+    process: *mut crate::process::Process,
 ) -> Result<(), MapError> {
     let task = if pid == 0 {
         Box::new(Task::new(name, entry, arg)?)
     } else {
         let id = crate::task::next_id();
-        Box::new(Task::new_extended(id, pid, name, entry, arg, kind, cr3)?)
+        Box::new(Task::new_extended(
+            id, pid, name, entry, arg, kind, cr3, process,
+        )?)
     };
     crate::cpu::without_interrupts(|| {
         SCHEDULER.lock().ready_queue.push_back(task);
@@ -81,15 +130,24 @@ pub fn spawn_user_process(proc: Process) -> Result<(), MapError> {
     let pid = proc.pid;
     let name = proc.name;
     let cr3 = proc.address_space.cr3();
-    let ptr = crate::process::leak_process_box(proc);
-    spawn_with_pid(
+    let ptr = crate::process::leak_process_box(proc) as *mut Process;
+    let result = spawn_with_pid(
         pid,
         name,
         crate::process::user_process_wrapper,
         ptr as u64,
         TaskKind::User,
         cr3,
-    )
+        ptr,
+    );
+    if result.is_err() {
+        // spawn_with_pid never took ownership of the process box when
+        // task/stack creation failed; release the address space now.
+        unsafe {
+            drop(Box::from_raw(ptr));
+        }
+    }
+    result
 }
 
 /// Start multitasking: take the first ready task and switch onto its
@@ -112,7 +170,7 @@ pub unsafe fn start() -> ! {
     KERNEL_CR3.store(crate::cpu::read_cr3() & ADDR_MASK, Ordering::Relaxed);
     let mut discard_rsp: u64 = 0;
 
-    let (next_rsp, next_cr3) = {
+    let (next_rsp, next_cr3, next_kstack_top) = {
         let mut sched = SCHEDULER.lock();
         let mut next = sched
             .ready_queue
@@ -121,11 +179,12 @@ pub unsafe fn start() -> ! {
         next.state = TaskState::Running;
         let rsp = next.saved_rsp();
         let cr3 = next.cr3;
+        let kstack_top = next.kernel_stack_top;
         sched.current = Some(next);
-        (rsp, cr3)
+        (rsp, cr3, kstack_top)
     };
 
-    activate_cr3(next_cr3);
+    activate_task(next_kstack_top, next_cr3);
     crate::task::switch(&mut discard_rsp as *mut u64, next_rsp);
 
     unreachable!("kernel_main's boot stack is never scheduled back to");
@@ -137,7 +196,7 @@ pub unsafe fn start() -> ! {
 /// many ticks, and the PIC will not deliver IRQ0 again until it has
 /// been acknowledged.
 pub fn on_timer_tick() {
-    let (current_rsp_slot, next_rsp, next_cr3) = {
+    let (current_rsp_slot, next_rsp, next_cr3, next_kstack_top) = {
         let mut sched = SCHEDULER.lock();
 
         // Nothing to do until start() has run and there's someone else
@@ -147,10 +206,11 @@ pub fn on_timer_tick() {
         }
 
         let mut current = sched.current.take().unwrap();
-        if current.kind == TaskKind::User {
-            sched.current = Some(current);
-            return;
-        }
+        // User tasks take part in the same round robin as kernel tasks.
+        // A user task switched out here was interrupted by the timer
+        // (its saved rsp points into its own kernel stack, holding the
+        // interrupt frame); kernel tasks were interrupted on their own
+        // stacks. Resuming either returns through its iretq.
         current.state = TaskState::Ready;
 
         let mut next = sched.ready_queue.pop_front().unwrap();
@@ -169,12 +229,13 @@ pub fn on_timer_tick() {
         let current_rsp_slot = unsafe { (*current_ptr).rsp_slot() };
 
         let next_cr3 = next.cr3;
+        let next_kstack_top = next.kernel_stack_top;
         sched.current = Some(next);
 
-        (current_rsp_slot, next_rsp, next_cr3)
+        (current_rsp_slot, next_rsp, next_cr3, next_kstack_top)
     };
 
-    activate_cr3(next_cr3);
+    activate_task(next_kstack_top, next_cr3);
     unsafe {
         crate::task::switch(current_rsp_slot, next_rsp);
     }
@@ -205,10 +266,37 @@ pub fn current_pid() -> Option<u64> {
     })
 }
 
+/// Run `f` with a mutable reference to the current task's `Process`
+/// while interrupts are disabled and the task cannot be switched out.
+/// Returns `None` for kernel threads or before the scheduler starts.
+pub fn with_current_process<R>(f: impl FnOnce(&mut Process) -> R) -> Option<R> {
+    crate::cpu::without_interrupts(|| {
+        let sched = SCHEDULER.lock();
+        let task = sched.current.as_ref()?;
+        if task.process.is_null() {
+            return None;
+        }
+        Some(f(unsafe { &mut *task.process }))
+    })
+}
+
 pub fn current_process_kind() -> Option<TaskKind> {
     crate::cpu::without_interrupts(|| {
         SCHEDULER.lock().current.as_ref().map(|t| t.kind)
     })
+}
+
+/// Point the privilege-stack machinery at the task that is about to
+/// run: TSS.RSP0 for ring-3 interrupts and the syscall-stub stack top
+/// for ring-3 `syscall`, then load its address space (or the kernel
+/// root table when `cr3 == 0`).
+///
+/// Must be called with interrupts disabled, immediately before the
+/// context switch.
+fn activate_task(kernel_stack_top: u64, cr3: u64) {
+    crate::gdt::set_kernel_stack(kernel_stack_top);
+    crate::syscall::set_kernel_stack(kernel_stack_top);
+    activate_cr3(cr3);
 }
 
 fn activate_cr3(cr3: u64) {
@@ -232,20 +320,32 @@ extern "C" {
 }
 
 /// Permanently retire the currently running user task (called from the
-/// exit syscall) and switch to the next ready kernel task. Never returns
-/// to the exiting process. Interrupts must already be disabled (SYSCALL
-/// masks IF via SFMASK). The assembly trampoline moves off the user
-/// stack before restoring the kernel root page table, since the kernel
-/// CR3 does not map the exiting process's stack.
+/// exit syscall or from a ring-3 fault handler) and switch to the next
+/// ready task. Never returns to the exiting process.
+///
+/// This runs on the exiting task's kernel stack with interrupts
+/// disabled (SYSCALL masks IF via SFMASK, and interrupt gates clear IF
+/// on entry). The task's `Process` (including its address space) and its
+/// kernel stack are queued for deferred reaping: the address space stays
+/// active until the trampoline loads the next CR3, and the stack stays in
+/// use until the context switch has moved off it.
 pub fn exit_current_user() -> ! {
+    // Reap earlier exits while still in ordinary task context (never
+    // from the timer interrupt, whose interrupted kernel code might
+    // hold the frame allocator lock). The currently exiting task's own
+    // CR3 is still active, but every queued process belongs to some
+    // other, already-dead address space.
+    reap_pending();
     crate::cpu::disable_interrupts();
-    let (next_rsp, next_cr3) = {
+    let (next_rsp, next_cr3, next_kstack_top, old_process, old_stack_base) = {
         let mut sched = SCHEDULER.lock();
         let current = sched
             .current
             .take()
             .expect("exit_current_user called without a current task");
         debug_assert_eq!(current.kind, TaskKind::User);
+        let old_process = current.process;
+        let old_stack_base = current.kernel_stack_top - crate::task::STACK_SIZE;
         drop(current);
 
         let next = sched.ready_queue.pop_front();
@@ -253,15 +353,43 @@ pub fn exit_current_user() -> ! {
             Some(task) => task,
             None => {
                 drop(sched);
+                // Nothing left to run. Switch off the exiting page
+                // tables before dropping them, then halt for good.
+                let kernel = KERNEL_CR3.load(Ordering::Relaxed);
+                if kernel != 0 {
+                    unsafe {
+                        write_cr3(kernel);
+                    }
+                }
+                if !old_process.is_null() {
+                    unsafe {
+                        drop(Box::from_raw(old_process));
+                    }
+                }
+                reap_pending();
                 crate::cpu::halt_loop();
             }
         };
         next.state = TaskState::Running;
         let rsp = next.saved_rsp();
         let cr3 = next.cr3;
+        let kstack_top = next.kernel_stack_top;
         sched.current = Some(next);
-        (rsp, cr3)
+        (rsp, cr3, kstack_top, old_process, old_stack_base)
     };
+
+    // The exiting process's box and kernel stack are freed only after
+    // its CR3 is inactive and execution has moved off its stack (see
+    // `reap_pending`); queue them and switch away without touching the
+    // exiting address space again.
+    queue_reap(old_process, old_stack_base);
+
+    // Publish the next task's privilege/syscall stacks now; the CR3
+    // switch happens inside xdos_exit_to_next after it has moved onto
+    // its own static stack, so it never runs on memory from the
+    // exiting address space while loading the next CR3.
+    crate::gdt::set_kernel_stack(next_kstack_top);
+    crate::syscall::set_kernel_stack(next_kstack_top);
 
     let target_cr3 = if next_cr3 != 0 {
         next_cr3

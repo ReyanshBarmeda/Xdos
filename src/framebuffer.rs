@@ -278,8 +278,15 @@ pub fn init_from_boot() {
         return;
     };
 
-    map_framebuffer(&raw);
-    let fb = Fb::from_info(&raw);
+    // The firmware gives us a physical address. The boot direct map
+    // already covers all of physical memory up to 64 GiB, so use the
+    // high-half alias instead of installing low 1:1 mappings that would
+    // collide with user address space.
+    let physical_addr = raw.addr;
+    let mut mapped = raw;
+    mapped.addr = crate::memory::phys_to_virt(physical_addr);
+
+    let fb = Fb::from_info(&mapped);
     if fb.supported {
         fb.clear(0x000000);
     }
@@ -292,7 +299,7 @@ pub fn init_from_boot() {
         crate::vga_buffer::repaint();
         println!(
             "[ ok ] framebuffer {}x{} @ {:#x} pitch {} bpp {}",
-            raw.width, raw.height, raw.addr, raw.pitch, raw.bpp
+            raw.width, raw.height, physical_addr, raw.pitch, raw.bpp
         );
     } else {
         println!(
@@ -320,20 +327,8 @@ pub unsafe fn force_unlock() {
     FB.force_unlock();
 }
 
-/// The linear framebuffer lives wherever the firmware put it (often well
-/// above the 1 GiB boot identity map), so map it 1:1 before anyone draws.
-/// Pages that are already mapped (a framebuffer below 1 GiB) are skipped.
-fn map_framebuffer(fb: &FramebufferInfo) {
-    use crate::memory::{self, PAGE_NO_EXECUTE, PAGE_PRESENT, PAGE_WRITABLE};
-    let bytes = fb.pitch.saturating_mul(u64::from(fb.height));
-    let start = fb.addr & !(memory::PAGE_SIZE - 1);
-    let end = fb.addr.saturating_add(bytes);
-    let mut virt = start;
-    while virt < end {
-        let _ = memory::map_page(virt, virt, PAGE_PRESENT | PAGE_WRITABLE | PAGE_NO_EXECUTE);
-        virt += memory::PAGE_SIZE;
-    }
-}
+/// The linear framebuffer is addressed through the boot direct map; no
+/// extra low mappings are installed.
 
 /// Render one cell of the 80x25 boot text console into the linear
 /// framebuffer, below `TOP_INSET`. `attr` is the raw VGA colour byte.

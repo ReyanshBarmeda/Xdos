@@ -18,6 +18,11 @@ pub const SYS_EXIT: u64 = 60;
 pub const SYS_WIN_GETSTDHANDLE: u64 = 0x100;
 pub const SYS_WIN_WRITEFILE: u64 = 0x101;
 pub const SYS_WIN_EXITPROCESS: u64 = 0x102;
+pub const SYS_WIN_GETPROCESSHEAP: u64 = 0x103;
+pub const SYS_WIN_HEAPALLOC: u64 = 0x104;
+pub const SYS_WIN_HEAPFREE: u64 = 0x105;
+pub const SYS_WIN_VIRTUALALLOC: u64 = 0x106;
+pub const SYS_WIN_VIRTUALFREE: u64 = 0x107;
 
 pub const ENOSYS: i64 = 38;
 pub const EINVAL: i64 = 22;
@@ -29,6 +34,31 @@ const FD_STDIN: u64 = 0;
 
 extern "C" {
     fn syscall_entry();
+}
+
+/// Top of the current task's kernel stack. `syscall_entry` loads RSP
+/// from here right after a ring-3 `syscall` (the CPU does not switch
+/// stacks for SYSCALL). Updated by the scheduler before every switch,
+/// with interrupts disabled and with no syscall in progress on another
+/// context (SYSCALL masks IF, and the GDT/TSS RSP0 tracks the same
+/// task).
+#[no_mangle]
+pub static mut SYSCALL_KERNEL_STACK_TOP: u64 = 0;
+
+/// Scratch slot used for the first few instructions of `syscall_entry`
+/// to move RSP off the user stack. SFMASK clears IF on SYSCALL, so no
+/// interrupt or other context can observe it before the value is pushed
+/// onto the task's own kernel stack.
+#[no_mangle]
+pub static mut SYSCALL_SCRATCH_RSP: u64 = 0;
+
+/// Point the SYSCALL entry stub at `top`, the (16-byte aligned) top of
+/// the task's kernel stack. Must be called with interrupts disabled,
+/// before switching to that task.
+pub fn set_kernel_stack(top: u64) {
+    unsafe {
+        core::ptr::addr_of_mut!(SYSCALL_KERNEL_STACK_TOP).write_volatile(top);
+    }
 }
 
 pub fn init() {
@@ -54,6 +84,9 @@ pub extern "C" fn syscall_dispatch(
     a6: u64,
 ) -> i64 {
     let _ = (a4, a5, a6);
+    // Safe context for freeing exited address spaces: entered directly
+    // from ring 3 with IF masked and no kernel lock held.
+    crate::scheduler::reap_pending();
     match num {
         SYS_WRITE => sys_write(a1, a2, a3),
         SYS_READ => sys_read(a1, a2, a3),
@@ -67,6 +100,11 @@ pub extern "C" fn syscall_dispatch(
         SYS_WIN_GETSTDHANDLE => sys_win_getstdhandle(a1),
         SYS_WIN_WRITEFILE => sys_win_writefile(a1, a2, a3, a4),
         SYS_WIN_EXITPROCESS => sys_exit(a1),
+        SYS_WIN_GETPROCESSHEAP => sys_win_getprocessheap(),
+        SYS_WIN_HEAPALLOC => sys_win_heapalloc(a1, a2, a3),
+        SYS_WIN_HEAPFREE => sys_win_heapfree(a1, a2, a3),
+        SYS_WIN_VIRTUALALLOC => sys_win_virtualalloc(a1, a2, a3, a4),
+        SYS_WIN_VIRTUALFREE => sys_win_virtualfree(a1, a2, a3),
         _ => -ENOSYS,
     }
 }
@@ -167,6 +205,10 @@ fn sys_ipc_recv(buf_ptr: u64, len: u64) -> i64 {
 }
 
 fn sys_yield() -> i64 {
+    // SYSCALL masks IF on entry, so a bare `hlt` would never wake.
+    // Enabling interrupts lets the PIT preempt/wake us; syscall_entry
+    // masks IF again before returning to ring 3.
+    crate::cpu::enable_interrupts();
     crate::cpu::hlt();
     0
 }
@@ -228,6 +270,46 @@ fn sys_win_writefile(handle: u64, buf_ptr: u64, len: u64, written_ptr: u64) -> i
         }
     }
     len as i64
+}
+
+/// `GetProcessHeap()` -> opaque heap handle (0 for non-user callers).
+fn sys_win_getprocessheap() -> i64 {
+    scheduler::with_current_process(|p| p.win32_get_process_heap() as i64).unwrap_or(0)
+}
+
+fn sys_win_heapalloc(heap: u64, flags: u64, bytes: u64) -> i64 {
+    if heap != crate::process::WIN32_PROCESS_HEAP || flags > u32::MAX as u64 {
+        return 0;
+    }
+    scheduler::with_current_process(|p| p.win32_heap_alloc(flags as u32, bytes) as i64)
+        .unwrap_or(0)
+}
+
+fn sys_win_heapfree(heap: u64, flags: u64, ptr: u64) -> i64 {
+    if heap != crate::process::WIN32_PROCESS_HEAP || flags != 0 {
+        return 0;
+    }
+    scheduler::with_current_process(|p| p.win32_heap_free(ptr) as i64).unwrap_or(0)
+}
+
+fn sys_win_virtualalloc(addr: u64, size: u64, alloc_type: u64, protect: u64) -> i64 {
+    if alloc_type > u32::MAX as u64 || protect > u32::MAX as u64 {
+        return 0;
+    }
+    scheduler::with_current_process(|p| {
+        p.win32_virtual_alloc(addr, size, alloc_type as u32, protect as u32) as i64
+    })
+    .unwrap_or(0)
+}
+
+fn sys_win_virtualfree(addr: u64, size: u64, free_type: u64) -> i64 {
+    if free_type > u32::MAX as u64 {
+        return 0;
+    }
+    scheduler::with_current_process(|p| {
+        p.win32_virtual_free(addr, size, free_type as u32) as i64
+    })
+    .unwrap_or(0)
 }
 
 fn user_cstr(ptr: u64) -> Option<&'static str> {

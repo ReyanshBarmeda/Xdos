@@ -56,13 +56,13 @@ context_switch:
 
 # void xdos_exit_to_next(uint64_t next_rsp, uint64_t target_cr3)
 #
-# Called from the exit syscall while still running on the exiting user
-# process's stack with that process's CR3 loaded. We cannot switch back
-# to the kernel CR3 while on the user stack because the kernel root
-# table does not map it (the next RET would page-fault). Move to a
-# small static stack that exists in both address spaces first, load the
-# target CR3, then switch onto the next task's saved kernel stack.
-# Never returns to the exiting process.
+# Called from the exit syscall or a ring-3 fault handler while still
+# running on the exiting task's kernel stack with that process's CR3
+# loaded. Move to a small static stack that exists in every address
+# space first, load the target CR3, then switch onto the next task's
+# saved kernel stack. The exiting task's kernel stack is freed later by
+# reap_pending(), only after this switch has moved off it. Never returns
+# to the exiting process.
 xdos_exit_to_next:
     mov rax, rdi                 # next_rsp
     lea rsp, [rip + exit_stack_top]

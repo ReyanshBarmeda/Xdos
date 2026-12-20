@@ -118,7 +118,11 @@ pub fn read_cr3() -> u64 {
 
 #[inline]
 pub unsafe fn write_cr3(value: u64) {
-    asm!("mov cr3, {}", in(reg) value, options(nomem, nostack, preserves_flags));
+    // Deliberately NOT `nomem`: switching CR3 changes which virtual
+    // addresses are mapped, so the compiler must not move memory
+    // accesses across this instruction (in particular out of the
+    // temporary-CR3 window in `AddressSpace::with_active`).
+    asm!("mov cr3, {}", in(reg) value, options(nostack, preserves_flags));
 }
 
 /// Early CPU setup: enable SSE and sane FPU state for future user code.

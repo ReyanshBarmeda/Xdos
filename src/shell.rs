@@ -5,7 +5,7 @@ use crate::apps::AppId;
 use alloc::string::String;
 use core::fmt::Write;
 
-pub const VERSION: &str = "0.3.1";
+pub const VERSION: &str = "0.3.2";
 
 pub struct ShellOutput {
     pub text: String,
@@ -24,6 +24,10 @@ impl ShellOutput {
 }
 
 pub fn execute(line: &str) -> ShellOutput {
+    // Free processes that exited since the last syscall or spawn; this is
+    // also safe here because the shell runs on a kernel task, not in any
+    // exiting user address space.
+    crate::scheduler::reap_pending();
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return ShellOutput::text(String::new());
@@ -131,13 +135,14 @@ pub fn execute(line: &str) -> ShellOutput {
     }
     if cmd.eq_ignore_ascii_case("mem") {
         let (used, total) = crate::memory::stats();
-        return ShellOutput::text(alloc::format!(
+        let text = alloc::format!(
             "physical memory: {} KiB usable, {} KiB in use ({} KiB free)\nheap: {} KiB mapped",
             total * 4,
             used * 4,
             total.saturating_sub(used) * 4,
             crate::allocator::HEAP_SIZE / 1024
-        ));
+        );
+        return ShellOutput::text(text);
     }
     if cmd.eq_ignore_ascii_case("sysinfo") {
         let mut out = String::new();
@@ -193,9 +198,9 @@ fn launch_output(id: AppId) -> ShellOutput {
     }
 }
 
-/// Load a PE32+ `.exe` from ramfs, run it as a ring-3 process, and wait
-/// for its console output. User processes are non-preemptive today, so
-/// the desktop sleeps in `hlt` until the program calls ExitProcess.
+/// Load a PE32+ `.exe` from ramfs, run it as a preemptible ring-3
+/// process, and wait for its console output. The shell task sleeps in
+/// `hlt` while the user task runs and is reaped on exit/fault.
 fn run_pe(name: &str) -> ShellOutput {
     let path = crate::vfs::normalize_path(name);
     let Some(image) = crate::vfs::read_file(&path) else {
@@ -208,14 +213,21 @@ fn run_pe(name: &str) -> ShellOutput {
     match crate::process::Process::spawn_pe("pe-exe", &image) {
         Ok(info) => {
             let mut out = alloc::format!(
-                "PE32+ {}: image 0x{:X} ({} KiB), entry 0x{:X}, {} import(s), pid {}\n",
+                "PE32+ {}: image 0x{:X} ({} KiB), entry 0x{:X}, {} import(s)",
                 name,
                 info.image_base,
                 (info.size_of_image + 1023) / 1024,
                 info.entry,
                 info.imports,
-                info.pid
             );
+            if info.relocations > 0 {
+                let _ = write!(
+                    out,
+                    ", relocated from 0x{:X} ({} fixups)",
+                    info.preferred_base, info.relocations
+                );
+            }
+            let _ = writeln!(out, ", pid {}", info.pid);
             while !crate::win32::done() {
                 crate::cpu::hlt();
             }

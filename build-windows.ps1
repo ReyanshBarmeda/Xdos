@@ -21,7 +21,10 @@ param(
     [ValidateSet("all", "build", "iso", "run", "clean")]
     [string]$Command = "all",
     [string]$WslDistro = "alpine",
-    [string]$Zig = ""
+    [string]$Zig = "",
+    # Embed the regression .exe fixtures in the ramfs. Never use this for
+    # a release ISO; it exists so the QEMU test matrix is reproducible.
+    [switch]$TestFixtures
 )
 
 $ErrorActionPreference = "Stop"
@@ -61,7 +64,12 @@ function Invoke-KernelBuild {
 
     # Rust staticlib. -Zjson-target-spec is required by current nightlies
     # for .json target specs.
-    Invoke-Native "cargo" @("-Zjson-target-spec", "build", "--release")
+    $cargoArgs = @("-Zjson-target-spec", "build", "--release")
+    if ($TestFixtures) {
+        $cargoArgs += @("--features", "test-fixtures")
+        Write-Host "[xdos] embedding regression fixtures (test build)"
+    }
+    Invoke-Native "cargo" $cargoArgs
 
     # Link the Multiboot2 ELF with the toolchain's rust-lld acting as ld.lld.
     $lld = Join-Path $env:USERPROFILE ".rustup\toolchains\$Toolchain\lib\rustlib\x86_64-pc-windows-gnu\bin\rust-lld.exe"

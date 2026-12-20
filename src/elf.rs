@@ -1,7 +1,7 @@
 //! Minimal ELF64 loader (`ET_EXEC`, `PT_LOAD`).
 
 use crate::address_space::AddressSpace;
-use crate::memory::{self, MapError, PAGE_SIZE};
+use crate::memory::{MapError, PAGE_SIZE};
 
 const ELF_MAGIC: [u8; 4] = [0x7F, b'E', b'L', b'F'];
 const PT_LOAD: u32 = 1;
@@ -57,7 +57,7 @@ pub struct LoadedElf {
     pub entry: u64,
 }
 
-pub fn load(aspace: &AddressSpace, image: &[u8]) -> Result<LoadedElf, ElfError> {
+pub fn load(aspace: &mut AddressSpace, image: &[u8]) -> Result<LoadedElf, ElfError> {
     if image.len() < core::mem::size_of::<Elf64Ehdr>() {
         return Err(ElfError::BadMagic);
     }
@@ -93,19 +93,15 @@ pub fn load(aspace: &AddressSpace, image: &[u8]) -> Result<LoadedElf, ElfError> 
     Ok(LoadedElf { entry: ehdr.e_entry })
 }
 
-fn load_segment(aspace: &AddressSpace, image: &[u8], ph: &Elf64Phdr) -> Result<(), ElfError> {
+fn load_segment(aspace: &mut AddressSpace, image: &[u8], ph: &Elf64Phdr) -> Result<(), ElfError> {
     let virt_start = ph.p_vaddr & !(PAGE_SIZE - 1);
     let virt_end = (ph.p_vaddr + ph.p_memsz + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
     let executable = ph.p_flags & 1 != 0;
 
     let mut virt = virt_start;
     while virt < virt_end {
-        let frame = memory::FRAME_ALLOCATOR
-            .lock()
-            .allocate()
-            .ok_or(ElfError::Map(MapError::OutOfFrames))?;
         aspace
-            .map_user(virt, frame, executable)
+            .alloc_user_page(virt, executable)
             .map_err(ElfError::Map)?;
         virt += PAGE_SIZE;
     }

@@ -1,6 +1,6 @@
 [package]
 name = "xdos"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 
 # Built as a staticlib so the hand-written boot assembly and the linker
@@ -9,6 +9,12 @@ edition = "2021"
 name = "xdos"
 path = "src/lib.rs"
 crate-type = ["staticlib"]
+
+# Development-only regression fixtures. Release ISOs are built without
+# this feature, so the fixtures never ship; `build-windows.ps1
+# -TestFixtures` enables them for the QEMU test matrix.
+[features]
+test-fixtures = []
 
 [profile.dev]
 panic = "abort"

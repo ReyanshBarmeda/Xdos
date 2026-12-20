@@ -122,7 +122,31 @@ pub fn init_idt() {
 // CPU exception handlers
 // ---------------------------------------------------------------------
 
+fn is_user_frame(frame: &InterruptStackFrame) -> bool {
+    frame.code_segment & 3 == 3
+}
+
+/// Kill only the ring-3 process that faulted; the kernel and every
+/// other task keep running. Also wakes the shell waiting on a console
+/// `.exe` so it never hangs forever after a crash.
+fn terminate_user_fault(frame: &InterruptStackFrame, what: alloc::string::String) -> ! {
+    let pid = crate::scheduler::current_pid().unwrap_or(0);
+    let name = crate::scheduler::current_task_name().unwrap_or("user");
+    crate::serial_println!(
+        "[xdos] user process fault (pid {}, task '{}'): {} at rip {:#x}",
+        pid,
+        name,
+        what,
+        frame.instruction_pointer
+    );
+    crate::win32::finish(139);
+    crate::scheduler::exit_current_user();
+}
+
 extern "x86-interrupt" fn divide_by_zero_handler(frame: InterruptStackFrame) {
+    if is_user_frame(&frame) {
+        terminate_user_fault(&frame, alloc::string::String::from("divide error (#DE)"));
+    }
     panic!("EXCEPTION: DIVIDE BY ZERO\n{:#?}", frame);
 }
 
@@ -132,6 +156,9 @@ extern "x86-interrupt" fn breakpoint_handler(frame: InterruptStackFrame) {
 }
 
 extern "x86-interrupt" fn invalid_opcode_handler(frame: InterruptStackFrame) {
+    if is_user_frame(&frame) {
+        terminate_user_fault(&frame, alloc::string::String::from("invalid opcode (#UD)"));
+    }
     panic!("EXCEPTION: INVALID OPCODE\n{:#?}", frame);
 }
 
@@ -139,6 +166,12 @@ extern "x86-interrupt" fn general_protection_fault_handler(
     frame: InterruptStackFrame,
     error_code: u64,
 ) {
+    if is_user_frame(&frame) {
+        terminate_user_fault(
+            &frame,
+            alloc::format!("general protection fault (#GP, error {:#x})", error_code),
+        );
+    }
     panic!(
         "EXCEPTION: GENERAL PROTECTION FAULT (error {:#x})\n{:#?}",
         error_code, frame
@@ -150,6 +183,22 @@ extern "x86-interrupt" fn page_fault_handler(frame: InterruptStackFrame, error_c
     // bit 0 = protection violation (else not-present), bit 1 = write,
     // bit 2 = user-mode access, bit 4 = instruction fetch.
     let accessed = read_cr2();
+    if is_user_frame(&frame) {
+        terminate_user_fault(
+            &frame,
+            alloc::format!(
+                "page fault at {:#x} ({}{}{})",
+                accessed,
+                if error_code & 1 == 0 {
+                    "not present"
+                } else {
+                    "protection violation"
+                },
+                if error_code & 2 != 0 { ", write" } else { ", read" },
+                if error_code & 16 != 0 { ", instruction fetch" } else { "" },
+            ),
+        );
+    }
     panic!(
         "EXCEPTION: PAGE FAULT\n\
          accessed address: {:#x}\n\
@@ -173,6 +222,9 @@ extern "x86-interrupt" fn double_fault_handler(
 ) -> ! {
     // A double fault means a fault occurred while handling another
     // fault. There is no returning from this.
+    if is_user_frame(&frame) {
+        terminate_user_fault(&frame, alloc::string::String::from("double fault (#DF)"));
+    }
     panic!("EXCEPTION: DOUBLE FAULT\n{:#?}", frame);
 }
 
