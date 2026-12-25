@@ -401,6 +401,107 @@ pub fn exit_current_user() -> ! {
     }
 }
 
+/// Terminate a user process that is waiting in the ready queue (Ctrl+C).
+/// The task is removed under the scheduler lock; its address space and
+/// kernel stack are queued for deferred reaping. Returns false if the pid
+/// is not currently runnable (already exited or unknown).
+pub fn kill_user_process(pid: u64) -> bool {
+    crate::cpu::without_interrupts(|| {
+        let removed = {
+            let mut sched = SCHEDULER.lock();
+            let pos = sched
+                .ready_queue
+                .iter()
+                .position(|t| t.kind == TaskKind::User && t.pid == pid);
+            pos.and_then(|i| sched.ready_queue.remove(i))
+        };
+        if let Some(task) = removed {
+            let proc_ptr = task.process;
+            let stack_base = task.kernel_stack_top - crate::task::STACK_SIZE;
+            queue_reap(proc_ptr, stack_base);
+            true
+        } else {
+            false
+        }
+    })
+}
+
+/// Permanently retire the currently running kernel thread and switch to
+/// the next ready task. Never returns to the caller; the old kernel stack
+/// is queued for deferred reaping.
+pub fn exit_current_kernel() -> ! {
+    reap_pending();
+    crate::cpu::disable_interrupts();
+    let (next_rsp, next_cr3, next_kstack_top, old_stack_base) = {
+        let mut sched = SCHEDULER.lock();
+        let current = sched
+            .current
+            .take()
+            .expect("exit_current_kernel called without a current task");
+        let old_stack_base = current.kernel_stack_top - crate::task::STACK_SIZE;
+        drop(current);
+
+        let next = sched.ready_queue.pop_front();
+        let Some(mut next) = next else {
+            // Nothing left to run. Idle with interrupts on; there is no
+            // task to switch to.
+            drop(sched);
+            crate::cpu::enable_interrupts();
+            crate::cpu::halt_loop();
+        };
+        next.state = TaskState::Running;
+        let rsp = next.saved_rsp();
+        let cr3 = next.cr3;
+        let kstack_top = next.kernel_stack_top;
+        sched.current = Some(next);
+        (rsp, cr3, kstack_top, old_stack_base)
+    };
+
+    queue_reap(core::ptr::null_mut(), old_stack_base);
+    activate_task(next_kstack_top, next_cr3);
+    let mut discard_rsp: u64 = 0;
+    unsafe {
+        crate::task::switch(&mut discard_rsp as *mut u64, next_rsp);
+    }
+    unreachable!("retired kernel thread was scheduled again");
+}
+
+/// Snapshot of one scheduler task for `tasklist`.
+#[derive(Clone, Copy)]
+pub struct TaskInfo {
+    pub id: u64,
+    pub pid: u64,
+    pub name: &'static str,
+    pub kind: TaskKind,
+    pub running: bool,
+}
+
+pub fn list_tasks() -> Vec<TaskInfo> {
+    crate::cpu::without_interrupts(|| {
+        let sched = SCHEDULER.lock();
+        let mut out = Vec::new();
+        if let Some(t) = sched.current.as_ref() {
+            out.push(TaskInfo {
+                id: t.id,
+                pid: t.pid,
+                name: t.name,
+                kind: t.kind,
+                running: true,
+            });
+        }
+        for t in sched.ready_queue.iter() {
+            out.push(TaskInfo {
+                id: t.id,
+                pid: t.pid,
+                name: t.name,
+                kind: t.kind,
+                running: false,
+            });
+        }
+        out
+    })
+}
+
 /// Name of the currently running task, if the scheduler has started.
 pub fn current_task_name() -> Option<&'static str> {
     crate::cpu::without_interrupts(|| {

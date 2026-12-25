@@ -259,7 +259,11 @@ fn sys_win_writefile(handle: u64, buf_ptr: u64, len: u64, written_ptr: u64) -> i
         for &b in buf {
             serial::write_byte(b);
         }
-        crate::win32::write(buf);
+        if handle == 2 {
+            crate::win32::write_stderr(buf);
+        } else {
+            crate::win32::write_stdout(buf);
+        }
     }
     if written_ptr != 0 {
         if security::verify_user_buffer(written_ptr, 4).is_err() {

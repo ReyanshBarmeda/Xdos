@@ -17,7 +17,7 @@ pub mod terminal;
 pub mod tictactoe;
 
 use crate::gui::draw::Canvas;
-use crate::keyboard::Key;
+use crate::keyboard::{Key, KeyEvent};
 use alloc::boxed::Box;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -109,6 +109,7 @@ impl AppId {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MouseEvent {
     Press,
+    RightPress,
     Release,
     Move,
 }
@@ -118,8 +119,13 @@ pub trait App {
     /// the desktop).
     fn default_size(&self) -> (i32, i32);
 
-    /// Advance timed behaviour (games, clocks). Return true when the
-    /// client area needs repainting.
+    /// Dynamic window title. Returning `None` uses the app's static name.
+    fn title(&self) -> Option<&str> {
+        None
+    }
+
+    /// Advance timed behaviour (games, clocks, background jobs). Return
+    /// true when the client area needs repainting.
     fn update(&mut self, now_ms: u64) -> bool {
         let _ = now_ms;
         false
@@ -135,8 +141,30 @@ pub trait App {
         false
     }
 
+    /// Key event including Ctrl/Alt/Shift. Defaults to `on_key`.
+    fn on_key_event(&mut self, ev: KeyEvent) -> bool {
+        self.on_key(ev.key)
+    }
+
     fn on_mouse(&mut self, ev: MouseEvent, x: i32, y: i32) -> bool {
         let _ = (ev, x, y);
+        false
+    }
+
+    /// Mouse wheel notches at client coordinates `(x, y)`; positive is
+    /// away from the user (scroll up).
+    fn on_wheel(&mut self, delta: i32, x: i32, y: i32) -> bool {
+        let _ = (delta, x, y);
+        false
+    }
+
+    /// Client area was resized (launch, maximize/restore).
+    fn on_resize(&mut self, w: i32, h: i32) {
+        let _ = (w, h);
+    }
+
+    /// Polled by the desktop; returning true closes the window.
+    fn wants_close(&mut self) -> bool {
         false
     }
 }

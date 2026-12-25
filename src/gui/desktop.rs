@@ -11,7 +11,6 @@ use crate::keyboard::{self, Key};
 use crate::mouse::{self, MouseState};
 use crate::pit;
 use alloc::boxed::Box;
-use alloc::format;
 use alloc::vec::Vec;
 
 const BORDER: i32 = 1;
@@ -58,6 +57,9 @@ struct Window {
     cw: i32,
     ch: i32,
     minimized: bool,
+    maximized: bool,
+    /// Window position and size to restore when un-maximizing.
+    restore: Option<(i32, i32, i32, i32)>,
 }
 
 impl Window {
@@ -82,11 +84,19 @@ impl Window {
     }
 
     fn min_rect(&self) -> Rect {
-        Rect::new(self.x + self.outer_w() - 46, self.y + 4, 18, 18)
+        Rect::new(self.x + self.outer_w() - 70, self.y + 4, 18, 18)
+    }
+
+    fn max_rect(&self) -> Rect {
+        Rect::new(self.x + self.outer_w() - 48, self.y + 4, 18, 18)
     }
 
     fn close_rect(&self) -> Rect {
-        Rect::new(self.x + self.outer_w() - 24, self.y + 4, 18, 18)
+        Rect::new(self.x + self.outer_w() - 26, self.y + 4, 18, 18)
+    }
+
+    fn title(&self) -> &str {
+        self.app.title().unwrap_or_else(|| self.app_id.title())
     }
 }
 
@@ -105,6 +115,7 @@ struct Desktop {
     dragging: Option<Drag>,
     last_mouse: MouseState,
     last_clock_sec: u64,
+    last_title_click: Option<(u32, u64)>,
     dirty: bool,
 }
 
@@ -215,6 +226,7 @@ impl Desktop {
             dragging: None,
             last_mouse: MouseState::default(),
             last_clock_sec: 0,
+            last_title_click: None,
             dirty: true,
         }
     }
@@ -258,7 +270,7 @@ impl Desktop {
             return;
         }
 
-        let app = apps::create(id);
+        let mut app = apps::create(id);
         let (req_cw, req_ch) = app.default_size();
         let fw = fb.width as i32;
         let fh = fb.height as i32;
@@ -266,6 +278,7 @@ impl Desktop {
         let max_ch = (fh - PANEL_H - 8 - TITLE_H - BORDER).max(120);
         let cw = req_cw.min(max_cw);
         let ch = req_ch.min(max_ch);
+        app.on_resize(cw, ch);
         let ow = cw + 2 * BORDER;
         let oh = TITLE_H + ch + BORDER;
         let slot = self.windows.len() as i32 % 5;
@@ -285,8 +298,87 @@ impl Desktop {
             cw,
             ch,
             minimized: false,
+            maximized: false,
+            restore: None,
         });
         self.focused = Some(wid);
+    }
+
+    fn toggle_maximize(&mut self, id: u32, fb: &Fb) {
+        let fw = fb.width as i32;
+        let fh = fb.height as i32;
+        if let Some(w) = self.windows.iter_mut().find(|w| w.id == id) {
+            if w.maximized {
+                if let Some((x, y, cw, ch)) = w.restore.take() {
+                    w.x = x;
+                    w.y = y;
+                    w.cw = cw;
+                    w.ch = ch;
+                }
+                w.maximized = false;
+            } else {
+                w.restore = Some((w.x, w.y, w.cw, w.ch));
+                w.x = 0;
+                w.y = PANEL_H;
+                w.cw = (fw - 2 * BORDER).max(160);
+                w.ch = (fh - PANEL_H - TITLE_H - BORDER).max(120);
+                w.maximized = true;
+            }
+            let (cw, ch) = (w.cw, w.ch);
+            w.app.on_resize(cw, ch);
+            self.dirty = true;
+        }
+    }
+
+    fn window_under(&self, mx: i32, my: i32) -> Option<u32> {
+        self.windows
+            .iter()
+            .rev()
+            .find(|w| !w.minimized && w.outer_rect().contains(mx, my))
+            .map(|w| w.id)
+    }
+
+    /// Deliver a right-click to the topmost window under the cursor.
+    fn handle_right_press(&mut self, mx: i32, my: i32) {
+        let Some(id) = self.window_under(mx, my) else {
+            return;
+        };
+        self.focus_window(id);
+        let redraw = match self.windows.iter_mut().find(|w| w.id == id) {
+            Some(w) => {
+                let cr = w.client_rect();
+                if cr.contains(mx, my) {
+                    w.app
+                        .on_mouse(MouseEvent::RightPress, mx - cr.x, my - cr.y)
+                } else {
+                    false
+                }
+            }
+            None => false,
+        };
+        if redraw {
+            self.dirty = true;
+        }
+    }
+
+    /// Route a wheel event to the topmost window under the cursor (or the
+    /// focused window if the cursor is over the desktop/panel).
+    fn handle_wheel(&mut self, delta: i32, mx: i32, my: i32) {
+        let target = self.window_under(mx, my).or(self.focused);
+        let Some(id) = target else {
+            return;
+        };
+        let redraw = match self.windows.iter_mut().find(|w| w.id == id && !w.minimized) {
+            Some(w) => {
+                let cr = w.client_rect();
+                w.app
+                    .on_wheel(delta, mx - cr.x, my - cr.y)
+            }
+            None => false,
+        };
+        if redraw {
+            self.dirty = true;
+        }
     }
 
     fn panel_press(&mut self, mx: i32, my: i32, fb_w: i32) {
@@ -347,18 +439,35 @@ impl Desktop {
             enum Act {
                 Close,
                 Minimize,
+                Maximize,
+                ToggleMaximize,
                 Drag(i32, i32),
                 Client(i32, i32),
                 Frame,
             }
+            let now = pit::uptime_ms();
             let act = {
                 let w = self.windows.iter().find(|w| w.id == id).unwrap();
                 if w.close_rect().contains(mx, my) {
                     Act::Close
+                } else if w.max_rect().contains(mx, my) {
+                    Act::Maximize
                 } else if w.min_rect().contains(mx, my) {
                     Act::Minimize
                 } else if w.title_rect().contains(mx, my) {
-                    Act::Drag(mx - w.x, my - w.y)
+                    let double = matches!(self.last_title_click, Some((last_id, t))
+                        if last_id == id && now.saturating_sub(t) <= 450);
+                    if double {
+                        self.last_title_click = None;
+                        Act::ToggleMaximize
+                    } else {
+                        self.last_title_click = Some((id, now));
+                        if w.maximized {
+                            Act::Frame
+                        } else {
+                            Act::Drag(mx - w.x, my - w.y)
+                        }
+                    }
                 } else {
                     let cr = w.client_rect();
                     if cr.contains(mx, my) {
@@ -383,6 +492,7 @@ impl Desktop {
                         .map(|w| w.id);
                     self.dirty = true;
                 }
+                Act::Maximize | Act::ToggleMaximize => self.toggle_maximize(id, fb),
                 Act::Drag(off_x, off_y) => {
                     self.dragging = Some(Drag { id, off_x, off_y });
                 }
@@ -483,7 +593,7 @@ fn draw_wallpaper(c: &Canvas, w: i32, h: i32) {
         mix(base, rgb(8, 16, 32), 96),
     );
     let label_col = mix(base, rgb(148, 163, 184), 124);
-    c.text_centered(wx + logo_size / 2, wy + logo_size + 14, "Xdos 0.3.2", label_col, 2);
+    c.text_centered(wx + logo_size / 2, wy + logo_size + 14, "Xdos 0.4.0", label_col, 2);
     c.text_centered(
         wx + logo_size / 2,
         wy + logo_size + 48,
@@ -543,12 +653,12 @@ fn draw_window(c: &Canvas, fb: &Fb, w: &mut Window, active: bool, mx: i32, my: i
     c.vgradient(w.x + 1, w.y + 1, ow - 2, TITLE_H - 1, top, bot);
 
     app_icon(c, w.app_id, w.x + 7, w.y + 5, 16);
-    let title = w.app_id.title();
-    let max_chars = ((ow - 2 - 34 - 52) / 8).max(1) as usize;
+    let title = alloc::string::String::from(w.title());
+    let max_chars = ((ow - 2 - 30 - 74) / 8).max(1) as usize;
     let shown = if title.len() > max_chars {
         &title[..max_chars]
     } else {
-        title
+        title.as_str()
     };
     let text_col = if active { rgb(248, 250, 252) } else { rgb(148, 163, 184) };
     c.text(w.x + 29, w.y + 5, shown, text_col, 1);
@@ -562,6 +672,25 @@ fn draw_window(c: &Canvas, fb: &Fb, w: &mut Window, active: bool, mx: i32, my: i
     };
     c.round_rect(mr.x, mr.y, mr.w, mr.h, 4, min_bg);
     c.fill_rect(mr.x + 4, mr.y + mr.h / 2 - 1, mr.w - 8, 2, rgb(226, 232, 240));
+
+    // Maximize / Restore button
+    let xr = w.max_rect();
+    let max_bg = if xr.contains(mx, my) {
+        rgb(71, 85, 105)
+    } else {
+        rgb(51, 65, 85)
+    };
+    c.round_rect(xr.x, xr.y, xr.w, xr.h, 4, max_bg);
+    if w.maximized {
+        // Restore: two overlapping squares.
+        c.rect_outline(xr.x + 4, xr.y + 7, 8, 7, 1, rgb(226, 232, 240));
+        c.fill_rect(xr.x + 7, xr.y + 5, 7, 2, max_bg);
+        c.fill_rect(xr.x + 12, xr.y + 6, 2, 6, rgb(226, 232, 240));
+        c.fill_rect(xr.x + 7, xr.y + 4, 7, 1, rgb(226, 232, 240));
+    } else {
+        c.rect_outline(xr.x + 4, xr.y + 4, 10, 10, 1, rgb(226, 232, 240));
+        c.fill_rect(xr.x + 5, xr.y + 4, 9, 1, rgb(226, 232, 240));
+    }
 
     // Close button (X)
     let cr = w.close_rect();
@@ -633,12 +762,12 @@ fn draw_panel(c: &Canvas, d: &Desktop, w: i32, mouse: MouseState) {
             rgb(100, 116, 139)
         };
         c.circle_fill(r.x + 11, r.y + r.h / 2, 3, dot);
-        let title = win.app_id.title();
+        let title = alloc::string::String::from(win.title());
         let max_chars = ((r.w - 30) / 8).max(1) as usize;
         let shown = if title.len() > max_chars {
             &title[..max_chars]
         } else {
-            title
+            title.as_str()
         };
         let text_col = if active {
             rgb(240, 246, 255)
@@ -648,11 +777,11 @@ fn draw_panel(c: &Canvas, d: &Desktop, w: i32, mouse: MouseState) {
         c.text(r.x + 20, r.y + 4, shown, text_col, 1);
     }
 
-    // Uptime clock (no RTC driver yet, so this is time since boot).
-    let secs = pit::uptime_ms() / 1000;
-    let clock = format!("UP {:02}:{:02}:{:02}", secs / 3600, (secs % 3600) / 60, secs % 60);
+    // Wall-clock from the CMOS RTC, Windows taskbar style (24-hour HH:MM).
+    let now = crate::rtc::now();
+    let clock = alloc::format!("{:02}:{:02}", now.hour, now.minute);
     let cw = c.text_width(&clock, 1);
-    c.text(w - cw - 12, 8, &clock, rgb(148, 163, 184), 1);
+    c.text(w - cw - 12, 8, &clock, rgb(203, 213, 225), 1);
 }
 
 fn draw_start_menu(c: &Canvas, mx: i32, my: i32) {
@@ -667,7 +796,7 @@ fn draw_start_menu(c: &Canvas, mx: i32, my: i32) {
     let hx = menu.x + 12;
     let hy = menu.y + 8;
     draw_logo(c, hx, hy, 26, rgb(56, 189, 248), rgb(12, 27, 48));
-    c.text(hx + 34, menu.y + 7, "Xdos 0.3.2", rgb(240, 246, 255), 1);
+    c.text(hx + 34, menu.y + 7, "Xdos 0.4.0", rgb(240, 246, 255), 1);
     c.text(hx + 34, menu.y + 23, "Applications & Games", rgb(125, 145, 170), 1);
     c.hline(menu.x + 1, menu.y + MENU_HEADER_H - 1, menu.w - 2, rgb(30, 52, 84));
 
@@ -738,13 +867,14 @@ pub fn run() -> ! {
         let cur_btn = st.buttons & 1;
         let pressed = cur_btn != 0 && prev_btn == 0;
         let released = cur_btn == 0 && prev_btn != 0;
+        let right_pressed = (st.buttons & 2 != 0) && (d.last_mouse.buttons & 2 == 0);
         let buttons_changed = st.buttons != d.last_mouse.buttons;
         d.last_mouse = st;
 
         if moved {
             d.dirty = true;
             if let Some(drag) = d.dragging {
-                if let Some(w) = d.windows.iter_mut().find(|w| w.id == drag.id) {
+                if let Some(w) = d.windows.iter_mut().find(|w| w.id == drag.id && !w.maximized) {
                     let max_x = (fw - w.outer_w()).max(0);
                     let max_y = (fh - TITLE_H).max(PANEL_H);
                     w.x = (st.x - drag.off_x).clamp(0, max_x);
@@ -777,26 +907,45 @@ pub fn run() -> ! {
             d.handle_press(st.x, st.y, &fb);
             d.dirty = true;
         }
+        if right_pressed {
+            d.handle_right_press(st.x, st.y);
+            d.dirty = true;
+        }
         if released {
             d.handle_release(st.x, st.y);
             d.dirty = true;
         }
 
-        while let Some(key) = keyboard::pop_key() {
-            if d.menu_open && key == Key::Escape {
+        let wheel = mouse::take_wheel();
+        if wheel != 0 {
+            d.handle_wheel(wheel, st.x, st.y);
+        }
+
+        while let Some(ev) = keyboard::pop_event() {
+            if d.menu_open && ev.key == Key::Escape {
                 d.menu_open = false;
                 d.dirty = true;
                 continue;
             }
             if let Some(fid) = d.focused {
                 let redraw = match d.windows.iter_mut().find(|w| w.id == fid && !w.minimized) {
-                    Some(w) => w.app.on_key(key),
+                    Some(w) => w.app.on_key_event(ev),
                     None => false,
                 };
                 if redraw {
                     d.dirty = true;
                 }
             }
+        }
+
+        // Apps that asked to close (e.g. Terminal `exit`) are removed here.
+        let closing: Vec<u32> = d
+            .windows
+            .iter_mut()
+            .filter_map(|w| if w.app.wants_close() { Some(w.id) } else { None })
+            .collect();
+        for id in closing {
+            d.close_window(id);
         }
 
         {
@@ -821,6 +970,14 @@ pub fn run() -> ! {
                 if !w.minimized && w.app.update(now) {
                     d.dirty = true;
                 }
+            }
+            let closing: Vec<u32> = d
+                .windows
+                .iter_mut()
+                .filter_map(|w| if w.app.wants_close() { Some(w.id) } else { None })
+                .collect();
+            for id in closing {
+                d.close_window(id);
             }
         }
 

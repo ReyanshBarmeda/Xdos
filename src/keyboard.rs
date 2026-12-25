@@ -4,17 +4,18 @@
 //! the scancode is read from port 0x60. Bit 7 set means "release"; an
 //! `0xE0` prefix introduces an extended key such as the arrow keys.
 //!
-//! Decoded key events go into a small ring buffer rather than being
-//! printed from the handler, so consuming input stays the caller's
-//! decision. The driver also tracks which keys are currently held, which
-//! lets interactive apps read continuous input (e.g. moving a paddle).
+//! Decoded key events (key plus Ctrl/Alt/Shift state) go into a small
+//! ring buffer rather than being printed from the handler, so consuming
+//! input stays the caller's decision. The driver also tracks which keys
+//! are currently held, which lets interactive apps read continuous input
+//! (e.g. moving a paddle).
 
 use crate::cpu::{inb, without_interrupts};
 use crate::sync::Mutex;
 
 const PS2_DATA_PORT: u16 = 0x60;
 
-/// One decoded key event.
+/// One decoded key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     Char(u8),
@@ -26,6 +27,44 @@ pub enum Key {
     Down,
     Left,
     Right,
+    Insert,
+    Delete,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+}
+
+/// A key together with the modifier state at the time it was pressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyEvent {
+    pub key: Key,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+}
+
+impl KeyEvent {
+    pub const fn plain(key: Key) -> KeyEvent {
+        KeyEvent {
+            key,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        }
+    }
 }
 
 /// Unshifted characters for scancode set 1, indexed by scancode.
@@ -49,8 +88,10 @@ const SCANCODE_MAP_SHIFTED: [u8; 58] = [
     b'B', b'N', b'M', b'<', b'>', b'?', 0, b'*', 0, b' ',
 ];
 
+const SCANCODE_LEFT_CTRL: u8 = 0x1D;
 const SCANCODE_LEFT_SHIFT: u8 = 0x2A;
 const SCANCODE_RIGHT_SHIFT: u8 = 0x36;
+const SCANCODE_LEFT_ALT: u8 = 0x38;
 const SCANCODE_CAPS_LOCK: u8 = 0x3A;
 const EXTENDED_PREFIX: u8 = 0xE0;
 const PAUSE_PREFIX: u8 = 0xE1;
@@ -59,7 +100,6 @@ const RELEASE_FLAG: u8 = 0x80;
 const BUFFER_CAPACITY: usize = 128;
 
 struct KeyboardState {
-    shift_pressed: bool,
     caps_lock: bool,
     extended: bool,
     /// Bytes remaining in a multi-byte sequence (the Pause key sends
@@ -69,7 +109,7 @@ struct KeyboardState {
     down: [bool; 128],
     /// Currently held extended scancodes.
     ext_down: [bool; 128],
-    buffer: [Key; BUFFER_CAPACITY],
+    buffer: [KeyEvent; BUFFER_CAPACITY],
     head: usize,
     tail: usize,
 }
@@ -77,35 +117,56 @@ struct KeyboardState {
 impl KeyboardState {
     const fn new() -> Self {
         KeyboardState {
-            shift_pressed: false,
             caps_lock: false,
             extended: false,
             skip_bytes: 0,
             down: [false; 128],
             ext_down: [false; 128],
-            buffer: [Key::Char(0); BUFFER_CAPACITY],
+            buffer: [KeyEvent::plain(Key::Char(0)); BUFFER_CAPACITY],
             head: 0,
             tail: 0,
         }
     }
 
+    fn shift(&self) -> bool {
+        self.down[SCANCODE_LEFT_SHIFT as usize] || self.down[SCANCODE_RIGHT_SHIFT as usize]
+    }
+
+    fn ctrl(&self) -> bool {
+        self.down[SCANCODE_LEFT_CTRL as usize] || self.ext_down[SCANCODE_LEFT_CTRL as usize]
+    }
+
+    fn alt(&self) -> bool {
+        self.down[SCANCODE_LEFT_ALT as usize] || self.ext_down[SCANCODE_LEFT_ALT as usize]
+    }
+
+    fn event(&self, key: Key) -> KeyEvent {
+        KeyEvent {
+            key,
+            ctrl: self.ctrl(),
+            alt: self.alt(),
+            shift: self.shift(),
+        }
+    }
+
     fn push(&mut self, key: Key) {
+        let event = self.event(key);
         let next = (self.head + 1) % BUFFER_CAPACITY;
         // Drop the event if the buffer is full rather than overwriting
         // unread input.
         if next != self.tail {
-            self.buffer[self.head] = key;
+            self.buffer[self.head] = event;
             self.head = next;
         }
     }
 
-    fn pop(&mut self) -> Option<Key> {
+    fn pop(&mut self) -> Option<KeyEvent> {
         if self.head == self.tail {
             return None;
         }
-        let key = self.buffer[self.tail];
+        let ev = self.buffer[self.tail];
         self.tail = (self.tail + 1) % BUFFER_CAPACITY;
-        Some(key)
+        Some(ev)
     }
 }
 
@@ -141,11 +202,29 @@ pub fn on_key_interrupt() {
     let extended = kb.extended;
     kb.extended = false;
 
-    // Track physical key state for continuous-input queries.
+    // Track physical key state for modifiers and continuous-input queries.
     if extended {
         kb.ext_down[code as usize] = !released;
     } else {
         kb.down[code as usize] = !released;
+    }
+
+    // Shift, Ctrl and Alt are tracked as held state; no events for them.
+    if !extended {
+        match code {
+            SCANCODE_LEFT_SHIFT | SCANCODE_RIGHT_SHIFT | SCANCODE_LEFT_CTRL | SCANCODE_LEFT_ALT => {
+                return;
+            }
+            SCANCODE_CAPS_LOCK => {
+                if !released {
+                    kb.caps_lock = !kb.caps_lock;
+                }
+                return;
+            }
+            _ => {}
+        }
+    } else if code == SCANCODE_LEFT_CTRL || code == SCANCODE_LEFT_ALT {
+        return;
     }
 
     if extended {
@@ -153,29 +232,21 @@ pub fn on_key_interrupt() {
             return;
         }
         match code {
+            0x47 => kb.push(Key::Home),
             0x48 => kb.push(Key::Up),
-            0x50 => kb.push(Key::Down),
+            0x49 => kb.push(Key::PageUp),
             0x4B => kb.push(Key::Left),
             0x4D => kb.push(Key::Right),
+            0x4F => kb.push(Key::End),
+            0x50 => kb.push(Key::Down),
+            0x51 => kb.push(Key::PageDown),
+            0x52 => kb.push(Key::Insert),
+            0x53 => kb.push(Key::Delete),
             0x1C => kb.push(Key::Enter), // keypad enter
             0x35 => kb.push(Key::Char(b'/')), // keypad slash
             _ => {}
         }
         return;
-    }
-
-    match code {
-        SCANCODE_LEFT_SHIFT | SCANCODE_RIGHT_SHIFT => {
-            kb.shift_pressed = !released;
-            return;
-        }
-        SCANCODE_CAPS_LOCK => {
-            if !released {
-                kb.caps_lock = !kb.caps_lock;
-            }
-            return;
-        }
-        _ => {}
     }
 
     if released {
@@ -199,6 +270,54 @@ pub fn on_key_interrupt() {
             kb.push(Key::Enter);
             return;
         }
+        0x3B => {
+            kb.push(Key::F1);
+            return;
+        }
+        0x3C => {
+            kb.push(Key::F2);
+            return;
+        }
+        0x3D => {
+            kb.push(Key::F3);
+            return;
+        }
+        0x3E => {
+            kb.push(Key::F4);
+            return;
+        }
+        0x3F => {
+            kb.push(Key::F5);
+            return;
+        }
+        0x40 => {
+            kb.push(Key::F6);
+            return;
+        }
+        0x41 => {
+            kb.push(Key::F7);
+            return;
+        }
+        0x42 => {
+            kb.push(Key::F8);
+            return;
+        }
+        0x43 => {
+            kb.push(Key::F9);
+            return;
+        }
+        0x44 => {
+            kb.push(Key::F10);
+            return;
+        }
+        0x57 => {
+            kb.push(Key::F11);
+            return;
+        }
+        0x58 => {
+            kb.push(Key::F12);
+            return;
+        }
         _ => {}
     }
 
@@ -207,7 +326,8 @@ pub fn on_key_interrupt() {
         return;
     }
 
-    let mut ch = if kb.shift_pressed {
+    let shift = kb.shift();
+    let mut ch = if shift {
         SCANCODE_MAP_SHIFTED[index]
     } else {
         SCANCODE_MAP[index]
@@ -227,16 +347,25 @@ pub fn on_key_interrupt() {
     }
 }
 
-/// Read one buffered key event, if any.
-pub fn pop_key() -> Option<Key> {
+/// Read one buffered key event with its modifier state, if any.
+pub fn pop_event() -> Option<KeyEvent> {
     without_interrupts(|| KEYBOARD.lock().pop())
 }
 
-/// Read one buffered character, if any. Navigation keys are skipped.
-/// Returns `None` when no character key is waiting.
+/// Read one buffered key event, if any (modifiers discarded).
+pub fn pop_key() -> Option<Key> {
+    pop_event().map(|ev| ev.key)
+}
+
+/// Read one buffered character, if any. Navigation and modified keys are
+/// skipped. Returns `None` when no character key is waiting.
 pub fn pop_char() -> Option<u8> {
     loop {
-        match pop_key()? {
+        let ev = pop_event()?;
+        if ev.ctrl || ev.alt {
+            continue;
+        }
+        match ev.key {
             Key::Char(ch) => return Some(ch),
             Key::Enter => return Some(b'\n'),
             Key::Tab => return Some(b'\t'),
@@ -244,6 +373,22 @@ pub fn pop_char() -> Option<u8> {
             _ => continue,
         }
     }
+}
+
+/// Whether Ctrl is held right now.
+pub fn ctrl_held() -> bool {
+    without_interrupts(|| {
+        let kb = KEYBOARD.lock();
+        kb.ctrl()
+    })
+}
+
+/// Whether Shift is held right now.
+pub fn shift_held() -> bool {
+    without_interrupts(|| {
+        let kb = KEYBOARD.lock();
+        kb.shift()
+    })
 }
 
 /// Map a character (case-insensitive for letters) back to its scancode.
@@ -268,6 +413,12 @@ pub fn held(key: Key) -> bool {
         Key::Down => (true, 0x50),
         Key::Left => (true, 0x4B),
         Key::Right => (true, 0x4D),
+        Key::Home => (true, 0x47),
+        Key::End => (true, 0x4F),
+        Key::PageUp => (true, 0x49),
+        Key::PageDown => (true, 0x51),
+        Key::Insert => (true, 0x52),
+        Key::Delete => (true, 0x53),
         Key::Escape => (false, 0x01),
         Key::Backspace => (false, 0x0E),
         Key::Tab => (false, 0x0F),
@@ -276,6 +427,7 @@ pub fn held(key: Key) -> bool {
             Some(code) => (false, code),
             None => return false,
         },
+        _ => return false,
     };
     without_interrupts(|| {
         let kb = KEYBOARD.lock();

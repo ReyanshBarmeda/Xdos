@@ -1,5 +1,5 @@
 //! Notepad — a small keyboard-driven text editor backed by ramfs
-//! (`/notes.txt`). Save/Clear buttons live in the client toolbar.
+//! (`/home/admin/notes.txt`). Save/Clear buttons live in the client toolbar.
 
 use super::{App, MouseEvent};
 use crate::gui::draw::{rgb, Canvas};
@@ -7,7 +7,7 @@ use crate::keyboard::Key;
 use crate::vfs;
 use alloc::vec::Vec;
 
-const PATH: &str = "/notes.txt";
+const PATH: &str = "/home/admin/notes.txt";
 const TOOLBAR_H: i32 = 30;
 const PAD: i32 = 8;
 const LINE_H: i32 = 16;
@@ -43,7 +43,7 @@ impl NotepadApp {
     }
 
     fn save(&mut self) {
-        vfs::write_file(PATH, &self.text);
+        let _ = vfs::write_file(PATH, &self.text);
         self.saved_at = crate::pit::uptime_ms().max(1);
     }
 
@@ -153,9 +153,9 @@ impl App for NotepadApp {
         c.text_centered(PAD + 26, 7, "Save", rgb(240, 246, 255), 1);
         c.round_rect(PAD + 58, 5, 52, 20, 5, BTN);
         c.text_centered(PAD + 84, 7, "Clear", rgb(240, 246, 255), 1);
-        c.text(PAD + 122, 7, PATH, ACCENT, 1);
+        c.text(PAD + 122, 7, "~/notes.txt", ACCENT, 1);
         if self.saved_at != 0 {
-            c.text(PAD + 122 + 80, 7, "Saved!", OK, 1);
+            c.text(PAD + 122 + 96, 7, "Saved!", OK, 1);
         }
         let count = alloc::format!("{}/{}", self.text.len(), MAX_TEXT);
         let cw = c.text_width(&count, 1);

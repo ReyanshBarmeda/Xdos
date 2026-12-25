@@ -17,26 +17,71 @@ static CRASH_EXE: &[u8] = include_bytes!("../../assets/exe/crash.exe");
 #[cfg(feature = "test-fixtures")]
 static SPIN_EXE: &[u8] = include_bytes!("../../assets/exe/spin.exe");
 
+const README: &str = "\
+Welcome to Xdos 0.4.0!
+
+Xdos is an independent x86_64 operating system written from scratch in
+Rust (no_std). This release ships a new Terminal with a Windows-style
+dark console, scrollback, selection and copy/paste, plus an in-memory
+filesystem with folders and a cmd.exe-style command shell.
+
+Things to try in Terminal:
+    help              list the built-in commands
+    dir               list this folder
+    cd Documents      enter a folder
+    type readme.txt   print a text file
+    echo hello > out.txt
+    tree              show the folder tree
+    ver               show the Xdos version
+    hello.exe         run a real PE32+ Windows console program
+    apps              list installed apps and games
+
+The filesystem lives in RAM and resets when Xdos restarts.
+";
+
+const NOTES: &str = "\
+Shopping list
+- more RAM
+- faster pixels
+- one more game of snake
+";
+
+const WELCOME: &str = "\
+Welcome to Documents!
+This folder is stored in the in-memory filesystem (ramfs).
+";
+
+const MOTD: &str = "\
+Xdos 0.4.0
+Welcome to the Xdos desktop.
+Try the new Terminal: help, dir, tree, type readme.txt, hello.exe
+";
+
+/// Populate the in-memory filesystem with the default home directory,
+/// system files and bundled executables.
 pub fn seed(vfs: &mut Vfs) {
-    vfs.write_file(
-        "/readme.txt",
-        b"Welcome to Xdos!\n\nXdos is an independent x86_64 operating system written from scratch in Rust (no_std).\n\nIncluded apps: Terminal, Files, Notepad, Calculator, About.\nIncluded games: Snake, Pong, Tic-Tac-Toe, 2048.\n\nhello.exe is a PE32+ Windows x64 console demo. In Terminal, run:\n    run hello.exe\n\nUse the Xdos menu in the top bar or click a desktop icon to launch an app.\n".to_vec(),
-    );
-    vfs.write_file(
-        "/motd.txt",
-        b"Xdos 0.3.2\nWelcome to the Xdos desktop.\n".to_vec(),
-    );
-    vfs.write_file(
-        "/notes.txt",
-        b"Shopping list\n- more RAM\n- faster pixels\n- one more game of snake\n".to_vec(),
-    );
-    vfs.write_file("/hello.exe", HELLO_EXE.to_vec());
+    // The whole tree must exist before files can be created in it.
+    let _ = vfs.mkdir_all("/home/admin/Documents");
+    let _ = vfs.mkdir_all("/etc");
+    let _ = vfs.mkdir_all("/tmp");
+    let _ = vfs.mkdir_all("/bin");
+
+    let _ = vfs.write_file("/home/admin/readme.txt", README.as_bytes());
+    let _ = vfs.write_file("/home/admin/notes.txt", NOTES.as_bytes());
+    let _ = vfs.write_file("/home/admin/Documents/welcome.txt", WELCOME.as_bytes());
+    let _ = vfs.write_file("/home/admin/hello.exe", HELLO_EXE);
+    let _ = vfs.write_file("/etc/motd", MOTD.as_bytes());
+
+    // A legacy root readme/motd pair kept for old paths and test scripts.
+    let _ = vfs.write_file("/readme.txt", README.as_bytes());
+    let _ = vfs.write_file("/motd.txt", MOTD.as_bytes());
+
     #[cfg(feature = "test-fixtures")]
     {
-        vfs.write_file("/reloc.exe", RELOC_EXE.to_vec());
-        vfs.write_file("/bigbss.exe", BIGBSS_EXE.to_vec());
-        vfs.write_file("/memapi.exe", MEMAPI_EXE.to_vec());
-        vfs.write_file("/crash.exe", CRASH_EXE.to_vec());
-        vfs.write_file("/spin.exe", SPIN_EXE.to_vec());
+        let _ = vfs.write_file("/home/admin/reloc.exe", RELOC_EXE);
+        let _ = vfs.write_file("/home/admin/bigbss.exe", BIGBSS_EXE);
+        let _ = vfs.write_file("/home/admin/memapi.exe", MEMAPI_EXE);
+        let _ = vfs.write_file("/home/admin/crash.exe", CRASH_EXE);
+        let _ = vfs.write_file("/home/admin/spin.exe", SPIN_EXE);
     }
 }

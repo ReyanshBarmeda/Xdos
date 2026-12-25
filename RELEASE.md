@@ -2,11 +2,12 @@
 
 | Release | Date | Status | ISO | SHA-256 |
 |---|---|---|---|---|
-| **v0.3.2** | 2026-12-21 | **Current release** | `xdos-v0.3.2.iso` (24,745,984 bytes) | `52df53adf0c1c8d7806bd698da456d969e37d2c2dea32aa3494b327e8836ba49` |
-| v0.3.1 | 2026-12-19 | Previous feature release (superseded by v0.3.2) | `xdos-v0.3.1.iso` (21,716,992 bytes) | `e93341b8e6133f8da912f30c9cfa16f60f5a09148393297d522ce36ee854e73b` |
-| v0.3.0 | 2026-12-19 | Previous feature release (superseded by v0.3.2) | `xdos-v0.3.0.iso` (21,716,992 bytes) | `587180d2c0a6dff6a9db5a8ae962236e3d3347b7bc3da18e539de21973279629` |
-| v0.2.1 | 2026-12-19 | Previous fixed patch (superseded by v0.3.2) | `xdos-v0.2.1.iso` (21,284,864 bytes) | `6a3505c6b8628a42f3e3a50e30707fc932e508630551c9b28fbb6c09897dec5a` |
-| v0.2.0 | 2026-12-19 | Previous fixed release (superseded by v0.3.2) | `xdos-v0.2.0.iso` (21,293,056 bytes) | `2fb6d66471f74511d2e38c40899f8cf1cedecd0b28ccbb5ab116fc6b9b327133` |
+| **v0.4.0** | 2026-12-25 | **Current release** | `xdos-v0.4.0.iso` (31,522,816 bytes) | `24babb96b6d0951301ef986b5e5abeae73358325409f26d28530854467c7998e` |
+| v0.3.2 | 2026-12-21 | Previous feature release (superseded by v0.4.0) | `xdos-v0.3.2.iso` (24,745,984 bytes) | `52df53adf0c1c8d7806bd698da456d969e37d2c2dea32aa3494b327e8836ba49` |
+| v0.3.1 | 2026-12-19 | Previous feature release (superseded by v0.4.0) | `xdos-v0.3.1.iso` (21,716,992 bytes) | `e93341b8e6133f8da912f30c9cfa16f60f5a09148393297d522ce36ee854e73b` |
+| v0.3.0 | 2026-12-19 | Previous feature release (superseded by v0.4.0) | `xdos-v0.3.0.iso` (21,716,992 bytes) | `587180d2c0a6dff6a9db5a8ae962236e3d3347b7bc3da18e539de21973279629` |
+| v0.2.1 | 2026-12-19 | Previous fixed patch (superseded by v0.4.0) | `xdos-v0.2.1.iso` (21,284,864 bytes) | `6a3505c6b8628a42f3e3a50e30707fc932e508630551c9b28fbb6c09897dec5a` |
+| v0.2.0 | 2026-12-19 | Previous fixed release (superseded by v0.4.0) | `xdos-v0.2.0.iso` (21,293,056 bytes) | `2fb6d66471f74511d2e38c40899f8cf1cedecd0b28ccbb5ab116fc6b9b327133` |
 | v0.1.0 | 2026-12-17 | **FAILED - unbootable in VirtualBox, do not use** | `xdos-v0.1.0.iso` (12,068,864 bytes) | `a618a9815d2ca9426e744fecae23b729bc3e33e53baec81dbbc5153243e4492d` |
 
 GitHub releases: <https://github.com/ReyanshBarmeda/Xdos/releases>
@@ -15,10 +16,201 @@ Release rule: after every patch, cut a new release with its own version,
 release notes, ISO checksum, and explicit problem/fix description.
 
 
-## v0.3.2 - Memory, Preemption and PE Loader Patch (current release)
+## v0.4.0 - Terminal, cmd.exe Shell and In-Memory Filesystem (current release)
 
-**Status:** current release. Feature and stability patch on top of v0.3.1;
-supersedes v0.3.1, v0.3.0, v0.2.1, v0.2.0 and the failed v0.1.0.
+**Status:** current release. Feature release on top of v0.3.2; supersedes
+v0.3.2, v0.3.1, v0.3.0, v0.2.1, v0.2.0 and the failed v0.1.0.
+
+**Download:** [xdos-v0.4.0.iso](https://github.com/ReyanshBarmeda/Xdos/releases/download/v0.4.0/xdos-v0.4.0.iso)
+(release page: <https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.4.0>)
+
+```
+Size:   31,522,816 bytes
+SHA256: 24babb96b6d0951301ef986b5e5abeae73358325409f26d28530854467c7998e
+```
+
+Built from tag `v0.4.0` on `main` with `rustc 1.102.0-nightly (09a4ad6b6 2026-12-16)`
+without `-TestFixtures` (the release kernel contains `hello.exe` and none of
+the five regression fixture names). `grub-mkrescue` does not produce
+byte-identical ISOs across runs; the size and digest above identify the
+published asset.
+
+### Problems in v0.3.2 (fixed in this release)
+
+1. **The Terminal was a plain framebuffer text panel, not a Windows-style
+   console, and every command blocked the Terminal UI.** The old window had
+   no scrollback grid, selection/clipboard, history, completion, mouse wheel
+   or live command streaming; it printed through a simple cell writer and
+   waited for a command to finish before reading the next line. A busy
+   `.exe` could not coexist with a responsive shell prompt, and there was
+   no way to interrupt a running command.
+   *Fix:* `src/apps/terminal.rs` was rewritten around a new CP437 cell-grid
+   `Console` (`src/console.rs`) with 1000 lines of scrollback, VT CSI subset,
+   selection and clipboard, resize/blank-row trimming, block cursor, line
+   editor with history, Tab completion (built-ins, apps, cwd/PATH files and
+   directories), mouse selection, Shift+Insert and Ctrl+V paste, wheel and
+   PageUp/PageDown scrolling, drag scrollbar and window resize. Each
+   submitted command runs on a kernel worker task (`src/cmd/job.rs`,
+   `spawn_kernel_thread` / `exit_current_kernel`) with a 512 KiB output cap;
+   the desktop polls the job every frame, so the UI keeps painting and PE
+   output streams live while the command runs. Ctrl+C cancels the job (and
+   kills a running user process with exit code 130); closing the Terminal
+   while a job runs requests cancellation. The text-mode shell fallback uses
+   the same `src/cmd` engine synchronously.
+2. **The shell had no env, quoting, pipelines, redirection, wildcards or
+   batch language.** v0.3.2's shell only recognised a small hard-coded
+   command table with a fixed `xdos>` prompt; it could not run `.bat`/`.cmd`
+   scripts, expand variables, resolve executables on `PATH`, or chain
+   commands.
+   *Fix:* new `src/cmd/` module: parser/tokenizer with double quotes, `^`
+   escapes and redirection operators `| & && || > >> < 2> 2>> 2>&1`;
+   buffered pipeline/redirect sinks (512 KiB cap) and stdin providers
+   (buffered file/batch or live job input with blocking line/byte reads);
+   per-Terminal `ShellSession` with case-insensitive env (`PATH`, `HOME`,
+   `USER`, `HOSTNAME`, `PROMPT`, `ERRORLEVEL`, dynamic `CD`, `DATE`, `TIME`,
+   `RANDOM`), cwd, errorlevel, window title, color attribute and prompt.
+   `%VAR%` expansion leaves undefined names/`%1` literal outside batch,
+   matching cmd.exe. Command resolution is built-in -> cwd -> `PATH` ->
+   `.exe`/`.bat`/`.cmd`, and unknown names print
+   `'x' is not recognized as an internal or external command, operable
+   program or batch file.` Built-ins: `help cls ver echo cd dir type copy
+   move ren del mkdir rmdir attrib tree find sort more where title color
+   prompt pause exit start date time vol whoami hostname systeminfo tasklist
+   cmd`, plus Xdos aliases/extras `ls cat run apps games mem sysinfo uname
+   uptime ticks logo`, bare app names, `set`, `set /a` and `set /p`.
+   `set /a` supports expressions and compound assignments (`+= -= *= /= %=
+   &= |= ^= <<= >>=`). Batch files support `@echo off`, `%0`-`%9`, `%*`,
+   `%~` modifiers (`f d p n x`), `if [not] exist` / `defined` / `errorlevel`
+   / string comparisons with `/i`, basic `for` and `for /d` / `for /f`,
+   `goto :label`, `call :label` / `call file.bat`, `shift`, `setlocal` /
+   `endlocal`, `pause`, `exit /b` and `%ERRORLEVEL%`. Wildcards `*`/`?` work
+   in file built-ins; `ver` prints `Xdos [Version 0.4.0]`. Fixed during
+   bring-up: `exit /b` inside a called label ended the whole batch instead
+   of returning to the caller (now `pop_call` restores the saved PC/args and
+   propagates the code to `ERRORLEVEL`); `%errorlevel%` written into a batch
+   must be escaped as `%%errorlevel%%` when creating the file interactively,
+   matching cmd.exe expansion order.
+3. **The filesystem was a flat list of seeded files with no directories,
+   timestamps, attributes or Windows path semantics.** Files/Notepad and the
+   shell assumed fixed paths and there was no wall-clock source for file
+   metadata.
+   *Fix:* VFS v2 (`src/vfs/mod.rs`, `src/vfs/ramfs.rs`): hierarchical
+   directories with `/` separators, case-insensitive lookup, canonical
+   paths, `.`/`..`, home-contraction for `~`, read/write/append/truncate,
+   mkdir_all/rmdir (non-empty rejection, `/s` recursive), copy/move/rename,
+   delete, stat/list_dir, wildcard matching, Windows-style attributes
+   (`R`/`H`/`S`/`A`), creation/modification timestamps, volume label
+   `XDOS` and serial `5844-4F53`, 16 MiB configured volume statistics.
+   `src/rtc.rs` adds a polled CMOS MC146818 RTC driver (`date`, `time`,
+   `vol`, file times, dynamic `%DATE%`/`%TIME%` and desktop clock). ramfs is
+   seeded with `/home/admin` (`Documents/welcome.txt`, `readme.txt`,
+   `notes.txt`, `hello.exe`), `/etc/motd`, `/tmp`, `/bin` and legacy root
+   `readme.txt`/`motd.txt`; the Files and Notepad apps now browse/edit/
+   create folders and files through VFS v2. It remains in-memory and resets
+   on reboot (persistent disks are still future work).
+4. **Input and desktop window management were incomplete.** The PS/2 mouse
+   was a three-byte packet device with no wheel; keyboard handling lacked
+   the full navigation/edit set; the desktop could not drag or maximize
+   windows, used an uptime-only panel clock and static labels, and did not
+   forward job input or manage focus/title updates cleanly.
+   *Fix:* IntelliMouse negotiation (sample-rate magic 200/100/80, `0xF2`
+   get-id with correct ACK/id reading and stray-byte drain, 3/4 = 4-byte
+   wheel packets) and wheel accumulation (`src/mouse.rs`), with a live log
+   line `PS/2 mouse enabled (polled, IntelliMouse wheel: yes)`; the wheel
+   scrolls the Terminal. Keyboard handling was expanded for modifiers,
+   extended keys, Ctrl combinations and nav/edit keys. Desktop windows can
+   now be dragged by the title bar, minimized, maximized/restored and
+   closed; taskbar/window titles follow the shell `title` command; the
+   panel clock uses the RTC and the version label is 0.4.0 (`src/gui/`).
+   `Console` treats bare `\n`, `0x0b` and `0x0c` as CRLF, `\r` as column
+   reset, backspace as cursor-left and tab as 8-column stops so streamed
+   built-in/PE output renders correctly. `tasklist` lists scheduler tasks
+   (desktop, counters, cmd jobs) with state/PID.
+5. **Version and boot presentation still said 0.3.2 and the release notes
+   had no Terminal/shell documentation.** Version strings in `Cargo.toml`,
+   `Cargo.lock`, About, GUI, GRUB config and theme generator were stale;
+   README/admin docs still described the old shell/VFS and the stale
+   VirtualBox 512 MB/16 MB VM.
+   *Fix:* all version strings, GRUB menu label/background, boot splash,
+   seeded motd/readme, About window and docs now say 0.4.0; the verified
+   VirtualBox VM is 1024 MB RAM / 42 MB VRAM; README/admin docs and
+   screenshots were regenerated for the new Terminal, desktop, start menu,
+   apps, About, games, GRUB menu and UEFI boot.
+
+### What is in v0.4.0
+
+- **Windows 10/11 dark Terminal** - app/window named `Terminal`, dark
+  black/near-black console with CP437 glyphs, block cursor, `Xdos [Version
+  0.4.0]` banner, Linux/macOS-style home prompt
+  (`admin@xdos:~$ ` / `admin@xdos:~/Documents$ `) with custom cmd `PROMPT`
+  codes (`$P $G $T $D $V $U $M $~`), scrollback, selection/clipboard,
+  history, Tab completion, mouse wheel/Page keys and live async jobs.
+- **cmd.exe-style shell engine** - full `src/cmd` parser/builtins/exec/io/
+  job subsystem, `set`/`set /a`/`set /p`, batch language, pipes/chains/
+  redirection, wildcards, env/cwd/errorlevel, app launch aliases.
+- **Richer in-memory filesystem** - directories, case-insensitive paths,
+  attributes, timestamps, volume info, RTC wall clock; Files and Notepad
+  updated for folders/creation/editing.
+- **Desktop input polish** - IntelliMouse wheel, extended keyboard,
+  draggable/maximizable windows, RTC panel clock, taskbar/title sync,
+  `tasklist`, cancelable jobs.
+- **Carries v0.3.2** - 64 GiB direct map/frame allocator, per-task kernel
+  stacks, preemptible ring-3 tasks, fault isolation (exit 139),
+  sparse/relocatable PE32+ loader with 8 `KERNEL32.DLL` imports, heap and
+  `VirtualAlloc` APIs, COM1 boot diagnostics, feature-gated fixtures.
+- **Feature-gated regression fixtures** - unchanged: `reloc.exe`,
+  `bigbss.exe`, `memapi.exe`, `crash.exe`, `spin.exe` are embedded only
+  with `-TestFixtures`; release kernels embed only `hello.exe`.
+
+### v0.4.0 verification matrix
+
+- **QEMU BIOS (i440FX + VGA VBE), 256M, release ISO:** serial log shows
+  `frame allocator: 261628 KiB usable, 4028 KiB in use`, `kernel heap:
+  2048 KiB mapped`, `VFS (ramfs) mounted (7 files, 12/25/2026)`, PCI list,
+  `PS/2 mouse enabled (polled, IntelliMouse wheel: yes)`, `framebuffer
+  1024x768 @ 0xfd000000 pitch 3072 bpp 24`, desktop 0.4.0, self-test and
+  scheduler ticks with no fault/panic. Desktop, start menu, GRUB menu,
+  Terminal (`Xdos [Version 0.4.0]`, `ver` -> same, `dir /b`, `tree`,
+  `hello.exe` -> hello line and prompt), Files/Notepad/Calculator stack,
+  About (Version 0.4.0, 6168/6152 KiB in use / 261628 KiB usable, 2048 KiB
+  heap), Tic-Tac-Toe and 2048 captured as screenshots.
+- **QEMU UEFI (q35 + OVMF edk2), 256M, release ISO:** GOP framebuffer
+  `1024x768 @ 0x80000000 pitch 3072 bpp 24`, allocator `255756 KiB usable,
+  4032 KiB in use`, 5 PCI devices, mouse wheel yes, desktop 0.4.0 captured
+  (`uefi-desktop.png`); Terminal `hello.exe` printed the hello line, COM1
+  logged `Hello from a PE32+ Windows executable running on Xdos!` and
+  `[xdos] user process exited with code 0` with clean boot log.
+- **QEMU BIOS, 2G, release ISO:** serial log shows `frame allocator:
+  2096636 KiB usable, 4028 KiB in use`, kernel heap 2048 KiB, VFS 7 files,
+  mouse wheel yes, framebuffer 1024x768 @ 0xfd000000 bpp 24, desktop
+  compositor, self-test pass and scheduler ticks with no fault/panic.
+- **VirtualBox 7.2.14 r174565, BIOS, 1024 MB RAM / 42 MB VRAM, VBoxVGA,
+  release ISO:** serial log shows `frame allocator: 1048124 KiB usable,
+  4028 KiB in use`, `kernel heap: 2048 KiB mapped`, 7 PCI devices,
+  `PS/2 mouse enabled (polled, IntelliMouse wheel: yes)`, `framebuffer
+  1024x768 @ 0xe0000000 pitch 4096 bpp 32`, desktop 0.4.0 (screenshot
+  verified; clean self-test/scheduler ticks, no panic).
+- **Fixture build (QEMU BIOS 256M, `-TestFixtures`, prior dev iteration):**
+  `reloc.exe` (relocated, `reloc-ok: base relocations applied`),
+  `bigbss.exe` (`bss-ok`), `memapi.exe` (`heap-ok`, `heap2ok`, `valloc!`,
+  `commit!`), `crash.exe` (fault log, exit 139, desktop/shell continue) and
+  `spin.exe` (`spin-start`, `spin-done`, exit 0, UI responsive) verified
+  in v0.4.0 development; `hello.exe` streams live and exits 0; repeated
+  runs keep `mem` in use stable. Shell tests on that build verified
+  `set /a` compound assignments, `%*`/`%~` modifiers, `if`/`else`/`/i`,
+  `setlocal`/`endlocal`, `call :sub` + `exit /b` return/errorlevel,
+  `cmd /c`, wildcards, `if errorlevel`, `set /p`, `pause`, `title`,
+  `color`, `prompt`, history recall, mouse wheel scrolling, `start
+  notepad`, `systeminfo`, `tasklist`, `date`/`time`/`vol` and file
+  built-ins (`mkdir`, `cd`, `copy`, `ren`, `del`, `rmdir`, `sort`, `find`,
+  `more`, `tree`, `attrib`).
+
+
+## v0.3.2 - Memory, Preemption and PE Loader Patch (superseded by v0.4.0)
+
+**Status:** previous feature release, superseded by v0.4.0. Feature and
+stability patch on top of v0.3.1; supersedes v0.3.1, v0.3.0, v0.2.1,
+v0.2.0 and the failed v0.1.0.
 
 **Download:** [xdos-v0.3.2.iso](https://github.com/ReyanshBarmeda/Xdos/releases/download/v0.3.2/xdos-v0.3.2.iso)
 (release page: <https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.3.2>)

@@ -18,8 +18,9 @@ use core::ptr;
 /// Virtual base of the heap. Chosen well away from the identity-mapped
 /// low 1 GiB so it cannot collide with it.
 pub const HEAP_START: u64 = 0x_4444_4444_0000;
-/// 1 MiB. Enough for real data structures without eating the frame pool.
-pub const HEAP_SIZE: u64 = 1024 * 1024;
+/// 2 MiB. The console grid, VFS, window buffers and driver state all live
+/// here; the frame allocator still has plenty of headroom.
+pub const HEAP_SIZE: u64 = 2 * 1024 * 1024;
 
 struct FreeRegion {
     size: usize,

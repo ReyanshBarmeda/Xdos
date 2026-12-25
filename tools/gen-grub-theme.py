@@ -215,7 +215,7 @@ def make_background():
     img.fill_rect(W // 2 - 70, title_y + 78, 140, 3, rgb(0x38BDF8))
     tag_y = title_y + 92
     draw_text_centered(
-        img, W // 2, tag_y, "x86_64  |  Rust no_std  |  Version 0.3.2", 1, rgb(0x7DD3FC)
+        img, W // 2, tag_y, "x86_64  |  Rust no_std  |  Version 0.4.0", 1, rgb(0x7DD3FC)
     )
     draw_text_centered(
         img, W // 2, tag_y + 22, "GRAPHICAL DESKTOP  |  APPS  |  GAMES", 1, rgb(0x64748B)

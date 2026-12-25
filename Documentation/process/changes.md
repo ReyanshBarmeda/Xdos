@@ -110,7 +110,7 @@ GRUB theme assets and ISO contents
 The bootloader menu theme lives in `boot/grub/theme/`:
 
 - `background.png` - 1024x768 24-bit PNG with dark blue gradient, Xdos logo
-  and wordmark, and footer text (currently 0.3.2).
+  and wordmark, and footer text (currently 0.4.0).
 - `menu_*.png`, `select_*.png`, `terminal_box_*.png` - RGBA 9-slice pixmaps
   for the menu rows, highlighted selection and GRUB terminal box.
 - `theme.txt` - GRUB theme layout (title hidden, boot menu at 22%/39%,
@@ -121,7 +121,7 @@ Regenerate them at any time with:
     python3 tools/gen-grub-theme.py
 
 The generator also draws the version tagline into `background.png`, so run
-it after bumping the version (0.3.2 is the current version). Both `Makefile`
+it after bumping the version (0.4.0 is the current version). Both `Makefile`
 (`make iso`) and `build-windows.ps1 iso` copy `grub.cfg` and
 `boot/grub/theme/` into the ISO tree under `/boot/grub/`. The GRUB
 configuration sets `gfxmode=1024x768x32,1024x768x24,800x600x32,800x600x24,auto`
@@ -188,8 +188,8 @@ Tool-specific notes
 - `grub.cfg` embeds a `multiboot2 /boot/xdos.bin` command, while GRUB
   automatically bundles its own core image, fonts and modules via
   `grub-mkrescue`.
-- UEFI test invocation used during 0.2.x/0.3.x development (run from the
-  repo root, reusing an imported Alpine WSL distro):
+- UEFI test invocation used during 0.2.x/0.3.x/0.4.0 development (run from
+  the repo root, reusing an imported Alpine WSL distro):
 
       cp /usr/share/qemu/edk2-i386-vars.fd build/ovmf-vars.fd
       qemu-system-x86_64 -machine q35 -m 256M -display none \
@@ -202,10 +202,31 @@ Tool-specific notes
   uses the simpler `qemu-system-x86_64 -cdrom build/xdos.iso -m 256M
   -serial file:build/serial.log -monitor stdio -no-reboot`. Add `-m 2G` to
   verify the 64 GiB frame allocator with more than 1 GiB of RAM; the
-  release v0.3.2 build reported 2,096,636 KiB usable under `-m 2G`.
-- `run hello.exe` from the desktop Terminal prints the PE metadata, exit
-  code and captured output in the Terminal window; on COM1 the program's
-  bytes appear followed by `[xdos] user process exited with code 0`.
+  release v0.4.0 build reported 2,096,636 KiB usable under `-m 2G` (and
+  261,628 KiB at 256M, 255,756 KiB at 256M under UEFI).
+- `hello.exe` or `run hello.exe` from the desktop Terminal streams the PE
+  program's output live (`Hello from a PE32+ Windows executable running on
+  Xdos!`) and returns to the prompt with `errorlevel` 0; on COM1 the
+  program's bytes appear followed by `[xdos] user process exited with code
+  0`. Ctrl+C cancels a running `.exe` job with exit code 130. The Terminal
+  runs every submitted command on a kernel worker task (`src/cmd/job.rs`),
+  so the desktop stays responsive during long commands and PE output.
+- **Interactive shell and batch quirks** - each submitted command line is
+  expanded (`%VAR%`) when it executes; inside written batch files use
+  `%%errorlevel%%` / `%%1` when the batch file itself must expand them at
+  runtime (a single `%1` in the file is a batch argument, and typing `%%1`
+  in an interactive `echo` writes literal `%1`). Batch `%0`-`%9`, `%*` and
+  `%~` modifiers, `if [not] exist|defined|errorlevel|a==b` with `/i` and
+  `else`, basic `for`, `goto :label`, `call :label`/`call file.bat`,
+  `shift`, `setlocal`/`endlocal`, `pause`, `exit /b` and `%ERRORLEVEL%`
+  work; `exit /b` inside a called label returns to the caller with its
+  code in `ERRORLEVEL` rather than ending the whole batch.
+- **RAMFS resets on reboot** - v0.4.0's filesystem is hierarchical but
+  still in-memory (seeded `/home/admin` with `Documents/welcome.txt`,
+  `readme.txt`, `notes.txt`, `hello.exe`; `/etc/motd`, `/tmp`, `/bin`).
+  Shell edits, created folders/files and Notepad saves are lost on reset.
+  The desktop panel clock, `date`, `time` and file timestamps come from the
+  polled CMOS RTC (`src/rtc.rs`); there is no timezone or NTP.
 - Ring-3 faults log `[xdos] user process fault (pid N, task 'pe-exe'):
   <reason> at rip 0x...` on COM1 and return exit code 139 to the shell;
   the kernel and desktop keep running. Kernel-mode faults remain panics.
@@ -240,8 +261,8 @@ Problems after upgrading
   16/24/32 bpp direct RGB, the kernel falls back to the text-mode shell;
   adjust `gfxmode` in `grub.cfg` or the VM's video settings.
 - **VirtualBox** - verified with VirtualBox 7.2.14 r174565 on the release
-  v0.3.2 ISO. Create a fresh 64-bit VM (`--ostype Other_64`) with
-  `--x86-pae=on --x86-long-mode=on`, 512 MB RAM, 16 MB VRAM, VBoxVGA
+  v0.4.0 ISO. Create a fresh 64-bit VM (`--ostype Other_64`) with
+  `--x86-pae=on --x86-long-mode=on`, 1024 MB RAM, 42 MB VRAM, VBoxVGA
   graphics and the default PS/2 mouse, attach the ISO as an optical drive,
   and optionally route COM1 to a file. An old DOS-type VM (32 MB RAM, PAE
   and long mode disabled) or a stale saved state will show a black screen;
@@ -258,7 +279,7 @@ Problems after upgrading
   bytes and <= 96 sections. Imports must be by name (no ordinals) from
   `KERNEL32.DLL` only, limited to `GetStdHandle`, `WriteFile`,
   `ExitProcess`, `GetProcessHeap`, `HeapAlloc`, `HeapFree`, `VirtualAlloc`
-  and `VirtualFree`. The preferred base is kept when it is page-aligned,
+  and `VirtualFree` (v0.4.0; v0.4.1 extends this set). The preferred base is kept when it is page-aligned,
   >= 4 GiB, and does not collide with the stack, API thunk page or process
   heap; otherwise the image is relocated to `0x140000000` using base
   relocations `ABS`/`HIGH`/`LOW`/`HIGHLOW`/`DIR64` (up to 1,000,000

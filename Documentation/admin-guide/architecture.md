@@ -11,7 +11,7 @@ Boot sequence
 1. **GRUB2 boot menu** - `grub.cfg` plus the generated theme in
    `boot/grub/theme/` (1024x768 PNG background, 9-slice menu/selection/
    terminal-box pixmaps, countdown progress bar, `Unifont Regular 16` text).
-   The menu offers *Xdos OS 0.3.2 - Graphical Desktop*, *Reboot* and
+   The menu offers *Xdos OS 0.4.0 - Graphical Desktop*, *Reboot* and
    *Shut Down* and times out after 5 seconds. GRUB loads the kernel as a
    Multiboot2 image and supplies a 1024x768 linear framebuffer with the
    nearest colour depth the firmware supports (`depth = 0` in the header).
@@ -61,26 +61,28 @@ What works
 | Interrupts (IDT) | `src/interrupts.rs` | Divide-by-zero, breakpoint, invalid opcode, GPF, page fault, double fault; ring-3 faults terminate only the faulting process |
 | PIC remapping | `src/pic.rs` | Moves IRQs off the exception vectors to 0x20-0x2F |
 | Timer | `src/pit.rs` | PIT at 100 Hz; uptime counter, `sleep_ms`, preemption tick |
-| Keyboard | `src/keyboard.rs` | PS/2 scancode set 1, shift + caps lock, arrow-key (E0) decoding, held-key tracking, key ring buffer |
-| Mouse | `src/mouse.rs` | Polled PS/2 aux-port packets, bounds-clamped position and button state |
+| Keyboard | `src/keyboard.rs` | PS/2 scancode set 1, shift/caps/ctrl/alt, arrow-key (E0) decoding, Ctrl combinations, nav/edit keys, held-key tracking, key ring buffer |
+| Mouse | `src/mouse.rs` | Polled PS/2 aux-port packets, IntelliMouse negotiation (4-byte wheel packets), bounds-clamped position/buttons and wheel accumulation |
+| RTC | `src/rtc.rs` | Polled CMOS MC146818 wall clock (`date`, `time`, file timestamps, desktop clock, `%DATE%`/`%TIME%`) |
 | Physical memory | `src/memory.rs` | Multiboot2 memory map parsing, bitmap frame allocator over up to 64 GiB (16,777,216 frames, 2 MiB `.bss` bitmap), `phys_to_virt` direct-map aliasing, alloc **and** free |
 | Virtual memory | `src/memory.rs`, `src/address_space.rs` | 4 KiB page mapper over the direct map, table walking, translation, `user_range_ok`, owned-frame address spaces with teardown and `KernelReserved` guard |
-| Kernel heap | `src/allocator.rs` | Fixed 1 MiB linked-list allocator with coalescing; `Box`, `Vec`, `String` all work |
+| Kernel heap | `src/allocator.rs` | Fixed 2 MiB linked-list allocator with coalescing; `Box`, `Vec`, `String` all work |
 | Output | `src/vga_buffer.rs`, `src/serial.rs`, `src/framebuffer.rs` | `println!` to VGA text + framebuffer console + COM1; `serial_println!` to COM1 only |
 | Framebuffer | `src/boot_info.rs`, `src/framebuffer.rs` | Multiboot2 framebuffer tag parsing, direct-map alias for the physical framebuffer, 16/24/32 bpp direct-RGB encoding, fast span/rect fills |
 | Framebuffer console | `src/framebuffer.rs`, `src/font.rs` | 80x25 boot console below a boot title bar, mirrored until the splash starts |
 | GUI toolkit | `src/gui/draw.rs` | `Canvas` with clipping, rects/rounded rects, gradients, lines, circles, text and the Xdos logo |
 | Boot splash + cursor | `src/gui/mod.rs` | Progress splash, 12x19 arrow cursor with drop shadow, launch queue |
 | Desktop compositor | `src/gui/desktop.rs` | Wallpaper, icons, panel/start menu, window manager, event loop |
-| Applications/games | `src/apps/` | Terminal, Files, Notepad, Calculator, About; Snake, Pong, Tic-Tac-Toe, 2048 |
-| Shell | `src/shell.rs` | Shared command engine for the desktop Terminal and text fallback; calls `reap_pending()` |
-| Scheduler | `src/scheduler.rs`, `src/task.rs`, `boot/context_switch.S` | Round-robin preemptive kernel **and** user tasks, per-task CR3 and 16 KiB kernel stacks, `REAP_QUEUE`/`reap_pending`, `exit_current_user` retirement, ring-3 fault termination |
+| Applications/games | `src/apps/` | Terminal (Windows-style dark console), Files (VFS v2 browser), Notepad (VFS v2 editor), Calculator, About; Snake, Pong, Tic-Tac-Toe, 2048 |
+| Terminal/console | `src/console.rs`, `src/apps/terminal.rs` | CP437 cell grid, 1000-line scrollback, VT CSI subset, selection/clipboard, resize, line editor, history, Tab completion, wheel/scrollbar, async job polling and Ctrl+C cancel |
+| Shell | `src/cmd/` (`mod`, `parser`, `exec`, `io`, `job`, `builtins`), `src/shell.rs` | cmd.exe-style parser, pipelines/chains/redirection, env/cwd/errorlevel, built-ins, wildcards, batch files, async kernel-worker jobs; text fallback uses same engine |
+| Scheduler | `src/scheduler.rs`, `src/task.rs`, `boot/context_switch.S` | Round-robin preemptive kernel **and** user tasks, per-task CR3 and 16 KiB kernel stacks, `REAP_QUEUE`/`reap_pending`, `exit_current_user` retirement, ring-3 fault termination, kernel worker exit (`exit_current_kernel`), `kill_user_process`, `list_tasks` |
 | PCI | `src/pci.rs` | 32-bit config-space scan and device list |
-| Filesystem | `src/vfs/` | In-memory ramfs mounted at `/`, seeded with `readme.txt`, `motd.txt`, `notes.txt` and `hello.exe`; dev fixtures only with Cargo feature `test-fixtures` |
+| Filesystem | `src/vfs/` | Hierarchical in-memory ramfs v2: case-insensitive dirs, attributes, RTC timestamps, wildcards, 16 MiB volume stats, seeded `/home/admin` (`Documents/`, `readme.txt`, `notes.txt`, `hello.exe`), `/etc/motd`, `/tmp`, `/bin`; dev fixtures only with Cargo feature `test-fixtures` |
 | IPC | `src/ipc.rs` | 32-slot message queue |
 | Syscalls | `src/syscall.rs`, `boot/syscall_entry.S` | `syscall`/`sysret` entry with per-task kernel stack and full argument restore; core syscalls plus Win syscalls `0x100`-`0x107` |
 | PE32+ loader | `src/pe.rs` | Sparse AMD64 console `.exe` loader, base relocations, 8-import IAT patcher, user API thunk page |
-| Win64 shim | `src/win32.rs`, `src/process.rs` | Captured console output/exit status, process heap (`HeapAlloc`/`HeapFree`) and `VirtualAlloc`/`VirtualFree` state for the 8 `KERNEL32.DLL` functions |
+| Win64 shim | `src/win32.rs`, `src/process.rs` | Live stdout/stderr sinks for Terminal jobs or captured pipe/redirect buffers, stdin queue, exit status, process heap (`HeapAlloc`/`HeapFree`) and `VirtualAlloc`/`VirtualFree` state for the 8 `KERNEL32.DLL` functions |
 | ELF / processes | `src/elf.rs`, `src/process.rs`, `src/address_space.rs` | Legacy ELF loader and per-process private page tables, 1 MiB stack and ring-3 launch |
 
 
@@ -146,32 +148,91 @@ already-open app restores and focuses it). The desktop loop polls the
 keyboard and mouse, dispatches mouse presses/releases and key events to the
 focused window (or to the panel/icons/start menu), drains the launch queue
 used by the Terminal's `run` command, and calls `update(now_ms)` on each
-visible app at most about every 30 ms. Games return `true` from `update`
-when their state changes, which marks the desktop dirty. A clock-second
-change normally only repaints the panel strip rather than invalidating
-every window. When no redraw is pending the loop executes `hlt`.
+visible app at most about every 30 ms. Windows can be dragged by the title
+bar, minimized to the taskbar, maximized/restored and closed; the active
+title comes from the app's `window_title` (so the shell `title` command
+updates both window and taskbar). Games return `true` from `update` when
+their state changes, which marks the desktop dirty. The 32-pixel panel has
+the Xdos Start button, taskbar buttons and a wall clock from the CMOS RTC;
+when only the clock second changes the loop repaints only the panel strip.
+When no redraw is pending the loop executes `hlt`.
+
+### Terminal, shell and filesystem
+
+`src/console.rs` is a CP437 cell-grid console: `Console` holds up to 1000
+lines of scrollback, a cursor, current attribute and selection/clipboard
+hooks, and interprets a VT CSI subset (erase, cursor movement, colors,
+scroll regions etc.). It treats bare `\n`, `0x0b`, `0x0c` as CRLF, `\r` as
+carriage return, backspace as cursor-left and tab as the next 8-column stop,
+so built-in and PE output streams correctly across arbitrary chunk
+boundaries. `TerminalApp` paints the dark Windows-style console, owns a line
+editor with history, Tab completion over built-ins/apps/cwd/PATH files and
+folders, mouse selection, Shift+Insert/Ctrl+V paste, wheel/PageUp/PageDown
+scrollback, scrollbar and resize handling. Submitted commands spawn a kernel
+worker task through `cmd::job::spawn_job`; the worker clones the shared
+`ShellSession`, executes the line and writes the updated env/cwd/title back.
+`Job` holds the output (512 KiB cap), live stdin queue, cancel/done flags and
+exit result. The Terminal drains output each frame, forwards keystrokes as
+raw input while a job is active (Enter sends CRLF, Backspace sends `0x08`,
+Ctrl+C calls `Job::cancel`), and keeps the desktop responsive. `exit` closes
+the Terminal via the job result; cancelling a PE job calls
+`scheduler::kill_user_process(pid)` and records exit code 130.
+
+`src/cmd/` implements the cmd.exe-style shell for both the Terminal and the
+text fallback in `src/shell.rs`:
+
+- **parser/tokenizer (`parser.rs`)** - quotes, `^` escapes, `%VAR%`
+  expansion (dynamic `CD`, `DATE`, `TIME`, `RANDOM`, `ERRORLEVEL`, `PROMPT`),
+  operators `| & && || > >> < 2> 2>> 2>&1`, and redirection attachment.
+- **execution/IO (`exec.rs`, `io.rs`)** - executable resolution built-in ->
+  cwd -> `PATH` -> `.exe`/`.bat`/`.cmd`, unknown-command message, buffered
+  pipes/redirections (512 KiB cap), wildcard expansion, PE streaming via
+  `win32` sinks and interactive stdin; `Sink` is `Job`/`Buffer`/`Null`,
+  `Stdin` is `Buffer`/`Job`.
+- **built-ins (`builtins.rs`)** - `help cls ver echo cd dir type copy move
+  ren del mkdir rmdir attrib tree find sort more where title color prompt
+  pause exit start date time vol whoami hostname systeminfo tasklist cmd`,
+  `set`, `set /a` with compound assignments, `set /p`, plus Xdos aliases
+  `ls cat run apps games mem sysinfo uname uptime ticks logo` and bare app
+  names. `ver` prints `Xdos [Version 0.4.0]`; `systeminfo`/`tasklist` report
+  VFS, memory, RTC and scheduler task state.
+- **batch (`mod.rs`)** - `@echo off`, `%0`-`%9`, `%*`, `%~` modifiers, `if
+  [not] exist|defined|errorlevel|a==b` (with `/i` and `else (...)`), `for`,
+  `for /d`, `for /f`, `goto :label`, `call :label`/batch, `shift`,
+  `setlocal`/`endlocal`, `pause`, `exit /b` (returns from a called label
+  with its code in `ERRORLEVEL`) and `%ERRORLEVEL%`.
+- **filesystem (`src/vfs/`)** - hierarchical in-memory ramfs v2 with
+  case-insensitive lookup, `/` separators, `.`/`..`, home contraction,
+  create/write/append/truncate, mkdir/rmdir, copy/move/delete, stat/list,
+  wildcard matching, attributes (`R`/`H`/`S`/`A`), RTC timestamps, 16 MiB
+  volume stats and label `XDOS` (serial `5844-4F53`). Files and Notepad use
+  this API for browsing, preview, editing and saving. ramfs resets on
+  reboot; there is no persistent disk yet.
 
 ### Applications
 
 Every app implements the `App` trait (`default_size`, `draw`, `on_key`,
-`on_mouse`, `update`). Terminal and the text fallback share `src/shell.rs`
-with commands for help, listing apps/games, launching by name, loading PE
-executables (`run <file.exe>`), reading the ramfs (`ls`, `cat`), `echo`,
-`clear`, and system information (`sysinfo`, `uname`, `whoami`, `uptime`,
-`ticks`, `mem`, `logo`, `version`). Files browses the seeded ramfs and
-previews file contents (showing `hello.exe` at 2,560 bytes); Notepad edits
-and saves `/notes.txt`; Calculator supports mouse and keyboard keys; About
-shows version, display and memory information. Snake, Pong, Tic-Tac-Toe
-and 2048 each run a small state machine in their `update`/key/mouse
-handlers and draw with `Canvas`.
+`on_mouse`, `update`). Terminal is described above; the text fallback in
+`src/shell.rs` delegates to the same `src/cmd` engine synchronously. Files
+browses VFS v2 folders, previews files (showing `hello.exe` at 2,560 bytes)
+and supports creating folders/files; Notepad edits and saves
+`/home/admin/notes.txt` or new files; Calculator supports mouse and keyboard
+input; About shows version 0.4.0, display, RTC uptime/clock and memory
+information. Snake, Pong, Tic-Tac-Toe and 2048 each run a small state machine
+in their `update`/key/mouse handlers and draw with `Canvas`.
 
 ### Input
 
 The PS/2 keyboard IRQ handler decodes scancode set 1, including the `0xE0`
-prefixes for arrow keys, and tracks shift, caps lock and held arrow/WASD
-keys for game movement. The PS/2 mouse is polled once per desktop loop
-iteration; packets update `(x, y)` clamped to the framebuffer and the left
-button state. The software cursor is drawn by the compositor with a
+prefixes for arrow/navigation keys, and tracks shift, caps lock, ctrl/alt
+and held arrow/WASD keys for game movement and editor shortcuts. The PS/2
+mouse is polled once per desktop loop iteration; at boot `mouse::init`
+resets the device, runs the IntelliMouse sample-rate magic (200/100/80),
+reads the device ID via `0xF2` (handling the ACK and any stray byte) and
+switches to four-byte wheel packets for IDs 3/4 (logging `IntelliMouse
+wheel: yes`). Packets update `(x, y)` clamped to the framebuffer, button
+state and accumulated wheel ticks (`take_wheel`), which the Terminal uses
+for scrollback. The software cursor is drawn by the compositor with a
 one-pixel drop shadow so it stays visible over both dark and light areas.
 
 
@@ -180,11 +241,15 @@ PE32+ `.exe` loader and ring-3 user mode
 
 The shell command `run <file.exe>` (or typing the `.exe` name directly)
 reads the file from ramfs, calls `win32::reset()` and `Process::spawn_pe`,
-then waits in a `hlt` loop until the program exits or is terminated. Kernel
-tasks, including the desktop, keep running on timer ticks while the shell
-waits; user tasks are timer-preempted too. `spawn_pe` and `shell::execute`
-call `scheduler::reap_pending()` so dead processes from earlier runs are
-freed.
+and runs inside a Terminal command worker task. `win32` attaches live
+`ConsoleSink`s for stdout/stderr (forwarding to the Terminal job when
+unredirected, or to buffered sinks for pipes/redirection) and a stdin queue;
+the worker loops with `hlt`, pumping interactive input into the process,
+checking `win32::done()` and job cancellation (Ctrl+C calls
+`scheduler::kill_user_process(pid)` and records exit code 130). The desktop
+and kernel tasks keep running and painting throughout; user tasks are
+timer-preempted too. `spawn_pe`, `reap_pending` and the scheduler teardown
+paths keep earlier dead processes freed.
 
 - **Address space (`src/address_space.rs`)**: `AddressSpace::new` allocates
   a fresh L4, copies the kernel's higher-half entries, allocates a private
@@ -281,9 +346,10 @@ freed.
   - `0x101 WriteFile(handle, buf, len, written_ptr)`: accepts handles 1/2,
     validates `[buf, buf+len)` with `security::verify_user_buffer` (a real
     page-table walk in `memory::user_range_ok`), caps len at 64 KiB, writes
-    bytes to COM1 and the `win32` capture buffer (up to 8 KiB shown in the
-    Terminal), validates and stores the `u32` byte count through
-    `written_ptr` when non-null, and returns the count.
+    bytes to COM1 and the active `win32` sink (live Terminal job output or a
+    pipe/redirect capture buffer, each capped at 256/512 KiB), validates and
+    stores the `u32` byte count through `written_ptr` when non-null, and
+    returns the count.
   - `0x102 ExitProcess(code)` / `SYS_EXIT`: `win32::finish` records the
     exit code and sets the done flag, then `exit_current_user()` retires
     the task.
@@ -353,7 +419,7 @@ Memory layout
   then frees the usable Multiboot2 regions up to `MAX_PHYS_ADDR` (64 GiB).
   Boot page tables for the direct map (one 4 KiB PDPT plus 64 x 4 KiB L2
   tables) also live in `.bss`.
-- **Kernel heap:** fixed 1 MiB window mapped at boot at `0x4444_4444_0000`.
+- **Kernel heap:** fixed 2 MiB window mapped at boot at `0x4444_4444_0000`.
 - **Kernel task stacks:** 16 KiB (4 pages) plus one unmapped guard page per
   task in a supervisor-only region based at `0x5555_5555_0000`; allocated
   on demand, freed after the task has been switched off its stack.
@@ -380,7 +446,8 @@ Known limitations
 - **Memory is addressable up to 64 GiB, not beyond.** The boot direct map
   and frame allocator cover 64 GiB of physical memory; RAM above that is
   ignored. Usable RAM is bounded by the firmware memory map and test
-  machine (256 MiB and 2 GiB in QEMU, 512 MiB in VirtualBox were verified).
+  machine (256 MiB and 2 GiB in QEMU BIOS, 256 MiB in QEMU UEFI and 1024 MiB
+  in VirtualBox were verified).
   There is no memory hotplug, NUMA or high-memory remapping.
 - **`active_level4_table()` hands out `&'static mut` repeatedly**, which is
   technically aliasing UB. It is a pragmatic bring-up shortcut and works in
@@ -392,9 +459,9 @@ Known limitations
   and their held state are supported; there is no full international
   layout or AltGr handling.
 - **Mouse is polled, not interrupt-driven**, and uses raw PS/2 counts
-  without acceleration, scaling or scroll-wheel support. It is a PS/2
-  mouse only (no USB HID or virtio input).
-- **The kernel heap is fixed at 1 MiB** and cannot grow. Process memory is
+  without acceleration or scaling. IntelliMouse wheel packets are decoded
+  and scroll the Terminal, but there is no USB HID or virtio input.
+- **The kernel heap is fixed at 2 MiB** and cannot grow. Process memory is
   separate (process heap arena and `VirtualAlloc`), but there is no swap or
   demand paging and `VirtualAlloc` commits eagerly within its 128 MiB
   per-call limit.
@@ -408,10 +475,13 @@ Known limitations
   Clock ticks avoid full redraws, app updates are throttled, and 0.2.1
   added span-based circles plus visible-strip-only shadows, which keeps the
   desktop usable.
-- **Clock is uptime, not wall time.** The panel shows `UP hh:mm:ss` from
-  the PIT; there is no RTC driver or timezone support.
-- **In-memory filesystem.** ramfs and Notepad contents are lost on reboot;
-  there is no disk driver or persistent storage.
+- **CMOS RTC wall clock, no timezone or NTP.** The panel and `date`/`time`
+  read the CMOS MC146818 RTC (polled); there is no timezone conversion,
+  daylight-saving handling or network time sync.
+- **In-memory filesystem.** ramfs v2 is hierarchical (folders, attributes,
+  RTC timestamps, 16 MiB volume statistics) but lives only in RAM, so files
+  and Notepad contents reset on reboot; there is no disk driver or
+  persistent storage yet.
 - **Framebuffer mode is firmware-selected.** Xdos requests 1024x768 with
   no depth preference and supports 16/24/32 bpp direct-RGB modes; other
   resolutions are handled by clipping/window-size limits, but the layout
@@ -420,11 +490,12 @@ Known limitations
 - **Minimal `.exe` compatibility only.** The PE32+ loader handles
   freestanding console executables up to 1 GiB `SizeOfImage` / 128 MiB
   mapped bytes, with ABS/HIGH/LOW/HIGHLOW/DIR64 relocations and only eight
-  `KERNEL32.DLL` imports by name. It is not Wine or a Win32/NT subsystem:
-  there are no threads, TLS, SEH, DLLs, file APIs, GUI, registry or
-  userland process-creation ABI. Chrome, VS Code and similar applications
-  will not run; the built-in Files app covers basic file management over
-  ramfs.
+  `KERNEL32.DLL` imports by name (`GetStdHandle`, `WriteFile`, `ExitProcess`,
+  `GetProcessHeap`, `HeapAlloc`, `HeapFree`, `VirtualAlloc`, `VirtualFree`).
+  It is not Wine or a Win32/NT subsystem: there are no threads, TLS, SEH,
+  DLLs, file APIs, GUI, registry or userland process-creation ABI. Chrome,
+  VS Code and similar applications will not run; the built-in Files app and
+  cmd-style shell cover basic file management over ramfs.
 - **No disk or USB storage.** Files live in ramfs seeded at build time
   (including `assets/exe/hello.exe` embedded with `include_bytes!`), so
   other `.exe` files can only be tried by embedding/adding them to ramfs.
@@ -442,17 +513,18 @@ Next steps
 
 The natural order from here:
 
-1. **More user-mode ABI** - add threads/TLS and SEH, grow the `KERNEL32`
-   surface beyond the 8 functions, support named imports from more DLLs and
-   a simple DLL loader, add a process-creation API and a tiny userland
-   toolchain/test suite. Real Windows apps remain far out of scope, but
-   more small PE programs can be supported incrementally.
+1. **More user-mode ABI** - add console/file Win32 APIs, threads/TLS and
+   SEH, grow the `KERNEL32`/`ucrtbase` surface beyond the current functions,
+   support named imports from more DLLs and a simple DLL loader, add a
+   process-creation API and a tiny userland toolchain/test suite. Real
+   Windows apps remain far out of scope, but more small PE programs can be
+   supported incrementally.
 2. **Persistent storage** - a block driver and simple on-disk filesystem on
    top of the ramfs VFS layer, so `.exe` files and user data can be loaded
    from disk instead of being embedded.
 3. **More hardware** - bind the e1000 NIC found by PCI, PS/2 mouse IRQs,
-   RTC wall clock, and USB/virtio input.
-4. **Memory and graphics polish** - grow the kernel heap beyond 1 MiB,
+   RTC update interrupts, and USB/virtio input.
+4. **Memory and graphics polish** - grow the kernel heap beyond 2 MiB,
    return freed process-heap pages early, damaged-rectangle-only
    compositing, double buffering, more scalable fonts and theme assets.
 
