@@ -36,7 +36,7 @@ Boot flow
 
 1. GRUB2 loads the themed menu from `grub.cfg` and `boot/grub/theme/`
    (1024x768 styled background, framed menu, countdown bar, Graphical
-   Desktop / Reboot / Shut Down entries, current menu label *Xdos OS 0.4.0 -
+   Desktop / Reboot / Shut Down entries, current menu label *Xdos OS 0.4.1 -
    Graphical Desktop*). The menu times out after 5 seconds.
 2. GRUB loads `/boot/xdos.bin` as a Multiboot2 image. The kernel header asks
    for a 1024x768 framebuffer with no fixed colour depth; GRUB selects the
@@ -116,7 +116,7 @@ Expected serial output (QEMU BIOS, 1024x768x24 VBE)::
     [ ok ] GDT + TSS loaded (incl. ring-3 segments)
     [ ok ] IDT loaded
     [ ok ] PIC remapped, PIT at 100 Hz
-    [ ok ] frame allocator: 261628 KiB usable, 4028 KiB in use
+    [ ok ] frame allocator: 261628 KiB usable, 4152 KiB in use
     [ ok ] kernel heap: 2048 KiB mapped
     [ ok ] syscalls enabled (amd64 syscall/sysret)
     [ ok ] VFS (ramfs) mounted (7 files, 12/25/2026)
@@ -148,9 +148,9 @@ The same early boot log is mirrored into the framebuffer console until the
 boot splash disables the mirror, then the desktop takes over. `println!`
 writes to both the console and COM1; `serial_println!` writes to COM1 only.
 Under UEFI/OVMF the PCI list differs (5 devices on q35), the framebuffer is
-reported at `0x80000000` with the GOP pitch (255,756 KiB usable, 4,032 KiB
+reported at `0x80000000` with the GOP pitch (255,756 KiB usable, 4,156 KiB
 in use at boot), and the same desktop starts. Under VirtualBox (1024 MB
-RAM, 42 MB VRAM) the allocator reports 1,048,124 KiB usable / 4,028 KiB in
+RAM, 42 MB VRAM) the allocator reports 1,048,124 KiB usable / 4,152 KiB in
 use and the VBoxVGA framebuffer is `1024x768 @ 0xe0000000 pitch 4096 bpp
 32`. Framebuffer physical addresses above 1 GiB are reached through the
 64 GiB direct map, not through low mappings.
@@ -185,11 +185,12 @@ A standalone Windows build script is included:
     .\build-windows.ps1 clean               # remove build\ and target\
 
 Release ISOs are built **without** `-TestFixtures`. The switch enables
-Cargo feature `test-fixtures`, which embeds `reloc.exe`, `bigbss.exe`,
-`memapi.exe`, `crash.exe` and `spin.exe` from `tools/make-test-exes.py`
-into ramfs for the QEMU regression matrix. The release ISO embeds only
-`hello.exe` (verified: none of the fixture names appear in the release
-kernel).
+Cargo feature `test-fixtures`, which embeds eleven regression fixtures
+from `tools/make-test-exes.py` into ramfs: `reloc.exe`, `bigbss.exe`,
+`memapi.exe`, `crash.exe`, `spin.exe`, `console.exe`, `stdin.exe`,
+`envcwd.exe`, `fileapi.exe`, `find.exe` and `clock.exe`. The release ISO
+embeds only `hello.exe` (verified: none of the fixture names appear in the
+release kernel).
 
 It uses the `nightly-x86_64-pc-windows-gnu` host toolchain, Zig's bundled
 Clang (`pip install ziglang`) for `boot/*.S`, `rust-lld` for linking, and an
@@ -207,27 +208,38 @@ Download the latest ISO from the releases page:
 
     https://github.com/ReyanshBarmeda/Xdos/releases
 
-The current release is **v0.4.0** (`xdos-v0.4.0.iso`, 31,522,816 bytes,
-SHA-256 `24babb96b6d0951301ef986b5e5abeae73358325409f26d28530854467c7998e`).
-It is the Terminal, cmd.exe shell and in-memory filesystem release on top
-of v0.3.2: Windows-style dark Terminal with scrollback/selection/paste,
-history/Tab/wheel/resize and async jobs; cmd parser, pipelines/chains/
-redirection, wildcards, env/cwd/errorlevel, `set`/`set /a`/`set /p`,
-built-ins and batch language; hierarchical VFS v2 with attributes, RTC
-timestamps and Files/Notepad upgrades; draggable/maximizable windows and
-IntelliMouse wheel; 0.4.0 branding/screenshots. Release **v0.3.2** was the
-previous feature release (64 GiB memory, preemption, fault isolation,
-sparse/relocatable PE loader, 8 imports, heap/`VirtualAlloc`, VirtualBox
-and COM1 boot diagnostics); **v0.3.1** was the positioning/branding patch;
-**v0.3.0** added the first PE32+ `.exe` loader, Win64 thunks, demo
-`hello.exe`, shell `run <file.exe>` and ring-3/scheduler/syscall fixes;
+The current release is **v0.4.1** (`xdos-v0.4.1.iso`, 33,751,040 bytes,
+SHA-256 `840fe80400785226405626ac080b51bb10d34295f8b0c56920fc239b3ae6c236`).
+It adds real Win32 console and file APIs for PE32+ programs: 50
+`KERNEL32.DLL` imports (console I/O, modes and text attributes, command
+line, environment, current directory, module path, `CreateFileA/W`/
+`ReadFile`/`WriteFile`/`SetFilePointer`/`GetFileSize`/`CloseHandle`,
+file attributes/delete/mkdir, `FindFirstFileA`/`FindNextFileA`/`FindClose`,
+last error, ticks, QPC, `Sleep`, system/local time), per-process Win32
+state, command-line arguments, live blocking Terminal stdin and six-argument
+Win64 call thunks. It carries all of v0.4.0 (Windows-style dark Terminal
+with scrollback/selection/paste, history/Tab/wheel/resize and async jobs;
+cmd.exe-style shell with pipelines/chains/redirection, wildcards, env/cwd/
+errorlevel, `set`/`set /a`/`set /p`, built-ins and batch language;
+hierarchical VFS v2 with attributes, RTC timestamps and Files/Notepad
+upgrades; draggable/maximizable windows and IntelliMouse wheel) and the
+older releases' features; 0.4.1 branding/screenshots. See
+[`../../RELEASE.md`](../../RELEASE.md) for the full API table, problem/fix
+notes and verification matrix.
+
+Release **v0.4.0** was the Terminal, cmd.exe shell and in-memory filesystem
+release; **v0.3.2** was the 64 GiB memory, preemption and PE loader release
+(fault isolation, sparse/relocatable loader, 8 imports, heap/`VirtualAlloc`,
+VirtualBox and COM1 boot diagnostics); **v0.3.1** was the positioning/
+branding patch; **v0.3.0** added the first PE32+ `.exe` loader, Win64 thunks,
+demo `hello.exe`, shell `run <file.exe>` and ring-3/scheduler/syscall fixes;
 **v0.2.1** was the previous fixed patch (faster circle/shadow rendering);
 **v0.2.0** was the first fixed release; **v0.1.0** is marked FAILED
 (unbootable in VirtualBox) and should not be used.
 
 Boot in QEMU (BIOS/VBE):
 
-    qemu-system-x86_64 -cdrom xdos-v0.4.0.iso -m 256M
+    qemu-system-x86_64 -cdrom xdos-v0.4.1.iso -m 256M
 
 Add `-serial stdio` to mirror COM1 output to your terminal, or use `-m 2G`
 to test the allocator with 2 GiB of RAM.
@@ -238,11 +250,11 @@ Boot in QEMU with UEFI (OVMF) using q35 and pflash firmware:
     qemu-system-x86_64 -machine q35 -m 256M \
         -drive if=pflash,format=raw,readonly=on,file=/usr/share/qemu/edk2-x86_64-code.fd \
         -drive if=pflash,format=raw,file=ovmf-vars.fd \
-        -cdrom xdos-v0.4.0.iso -net none
+        -cdrom xdos-v0.4.1.iso -net none
 
 Boot in VirtualBox (BIOS): use a fresh 64-bit VM (`Other_64`) with PAE and
 long mode enabled, 1024 MB RAM, 42 MB VRAM, VBoxVGA graphics, the default
-PS/2 mouse, and `xdos-v0.4.0.iso` attached as an optical drive. This
+PS/2 mouse, and `xdos-v0.4.1.iso` attached as an optical drive. This
 configuration was verified with VirtualBox 7.2.14 r174565. If the VM shows
 a black screen, route COM1 to a file and check for `XDOS-BOOT-ERROR: code 2`
 (long mode disabled in the VM); virtual hardware acceleration is not
@@ -253,7 +265,7 @@ required. Example commands:
         --x86-pae=on --x86-long-mode=on --boot1 dvd --boot2 none
     VBoxManage storagectl xdos --name IDE --add ide
     VBoxManage storageattach xdos --storagectl IDE --port 1 --device 0 \
-        --type dvddrive --medium xdos-v0.4.0.iso
+        --type dvddrive --medium xdos-v0.4.1.iso
     VBoxManage modifyvm xdos --uart1 0x3F8 4 --uartmode1 file /tmp/xdos-serial.log
     VBoxManage startvm xdos --type headless
 
@@ -278,7 +290,7 @@ Using the desktop
 - **Games**: Snake (arrows/WASD), Pong (mouse moves paddle; click or keys
   serve), Tic-Tac-Toe (click a cell or press 1-9; `R` restarts; minimax
   CPU), 2048 (arrows/WASD to slide; `R` / New Game button restarts).
-- **Terminal**: opens with `Xdos [Version 0.4.0]` and
+- **Terminal**: opens with `Xdos [Version 0.4.1]` and
   `admin@xdos:~$ `. Type `help` for the command list. Try `ver`, `dir`,
   `cd Documents`, `tree`, `type readme.txt`, `echo hello > out.txt`,
   `set /a x=41` then `set /a x+=1`, `systeminfo`, `tasklist`, `date`,
@@ -291,17 +303,29 @@ Using the desktop
 - **Windows `.exe` demos**: in Terminal, type `hello.exe` or
   `run hello.exe`. Xdos maps the PE32+ image at `0x140000000`, runs it in
   ring 3, streams its output live (`Hello from a PE32+ Windows executable
-  running on Xdos!`) and returns to the prompt with `errorlevel` 0. Ctrl+C
-  cancels a running `.exe` with exit code 130. `run missing.exe` reports an
-  error. Images with an unusable preferred base are relocated to
-  `0x140000000` when they carry base relocations. Supported
-  `KERNEL32.DLL` imports are `GetStdHandle`, `WriteFile`, `ExitProcess`,
-  `GetProcessHeap`, `HeapAlloc`, `HeapFree`, `VirtualAlloc` and
-  `VirtualFree`; real Windows apps such as Chrome or VS Code are not
-  supported - use the Files app for file management. A `.exe` that faults is
-  terminated with exit code 139 while the desktop and shell keep running.
-  See [`architecture.md`](architecture.md) for the loader and user-mode
-  design and limits.
+  running on Xdos!`) and returns to the prompt with `errorlevel` 0. Bare
+  names and `run`/`start`/`call` forward arguments on the command line
+  (`GetCommandLineA/W`); programs that read stdin from a live Terminal block
+  line-by-line, and Ctrl+C cancels a running `.exe` (or live stdin wait) with
+  exit code 130. `run missing.exe` reports an error. Images with an unusable
+  preferred base are relocated to `0x140000000` when they carry base
+  relocations. Xdos implements 50 `KERNEL32.DLL` imports: console output and
+  input (`WriteConsoleA/W`, `ReadConsoleA`, stdin `ReadFile`, console modes,
+  `GetConsoleScreenBufferInfo`, `SetConsoleTextAttribute`), process startup
+  (`GetCommandLineA/W`, `GetStartupInfoA/W`, process/thread IDs,
+  `GetModuleFileNameA`), environment and cwd (`Get/SetEnvironmentVariableA/W`,
+  `Get/SetCurrentDirectoryA/W`), files (`CreateFileA/W`, `ReadFile`,
+  `WriteFile`, `SetFilePointer`, `GetFileSize`, `CloseHandle`,
+  `GetFileAttributesA`, `DeleteFileA`, `CreateDirectoryA`), wildcard search
+  (`FindFirstFileA`/`FindNextFileA`/`FindClose`), last error, tick counts,
+  QPC, `Sleep`, `GetSystemTime`/`GetLocalTime`, and heap/`VirtualAlloc`.
+  Real Windows apps such as Chrome or VS Code are still not supported (no
+  DLL loader, threads, SEH or GUI/user32 APIs) - use the Files app or the
+  Terminal for file management; PE file changes land in the in-memory ramfs.
+  A `.exe` that faults is terminated with exit code 139 while the desktop
+  and shell keep running. See [`../../RELEASE.md`](../../RELEASE.md) for the
+  exact API table/limits and [`architecture.md`](architecture.md) for the
+  loader and user-mode design.
 - **In-memory filesystem**: ramfs is hierarchical (case-insensitive paths,
   folders, attributes, timestamps, 16 MiB volume stats, label `XDOS`),
   seeded with `/home/admin` (`Documents/welcome.txt`, `readme.txt`,
@@ -318,62 +342,67 @@ output.
 Verification status
 -------------------
 
-Verified for **v0.4.0** with `rustc 1.102.0-nightly (09a4ad6b6 2026-12-16)`:
+Verified for **v0.4.1** with `rustc 1.102.0-nightly (09a4ad6b6 2026-12-16)`:
 
 - The kernel library builds warning-free, links with `boot/linker.ld`, and
-  produces a bootable 31,522,816-byte ISO with `grub-mkrescue` (release
+  produces a bootable 33,751,040-byte ISO with `grub-mkrescue` (release
   build without `-TestFixtures`). The release kernel contains no fixture
-  names (checked in `build/xdos.bin`; only `hello.exe` is present).
-- **QEMU BIOS (i440FX + VGA VBE), 256M**: theme menu with 0.4.0
+  names (checked in `build/xdos.bin`; only `hello.exe` is present), contains
+  `Xdos [Version 0.4.1]` and no `0.4.0` string.
+- **QEMU BIOS (i440FX + VGA VBE), 256M, release ISO**: theme menu with 0.4.1
   label/tagline/background at 1024x768; kernel boots with `framebuffer
   1024x768 @ 0xfd000000 pitch 3072 bpp 24`, `frame allocator: 261628 KiB
-  usable, 4028 KiB in use`, `kernel heap: 2048 KiB mapped`, `VFS (ramfs)
+  usable, 4152 KiB in use`, `kernel heap: 2048 KiB mapped`, `VFS (ramfs)
   mounted (7 files, 12/25/2026)` and `PS/2 mouse enabled (polled,
-  IntelliMouse wheel: yes)`. Desktop (0.4.0 watermark), start menu (0.4.0
-  header), Terminal (`Xdos [Version 0.4.0]`, `ver`, `dir /b`, `tree`,
-  `hello.exe`), Files/Notepad/Calculator stack, About (Version 0.4.0,
-  6168 KiB in use / 261628 KiB usable, 2048 KiB kernel heap),
-  Tic-Tac-Toe and 2048 were captured as screenshots; serial log has
-  self-test pass, scheduler ticks and no fault/panic.
-- **QEMU BIOS, 2G**: allocator reports `2096636 KiB usable, 4028 KiB in
-  use`; kernel heap 2048 KiB, VFS 7 files, mouse wheel yes, framebuffer
-  1024x768 @ 0xfd000000 24 bpp, desktop compositor, self-test pass and
-  scheduler ticks; clean serial log.
-- **QEMU UEFI (q35 + OVMF), 256M**: GOP framebuffer `1024x768 @ 0x80000000
-  pitch 3072 bpp 24`, allocator `255756 KiB usable, 4032 KiB in use`, 5 PCI
-  devices, mouse wheel yes; desktop 0.4.0 captured (`uefi-desktop.png`).
-  Terminal `hello.exe` printed the hello line and COM1 logged `Hello from a
-  PE32+ Windows executable running on Xdos!` and `[xdos] user process
-  exited with code 0`; clean serial log.
-- **VirtualBox 7.2.14 r174565, BIOS, 1024 MB RAM / 42 MB VRAM**: VBoxVGA
-  framebuffer `1024x768 @ 0xe0000000 pitch 4096 bpp 32`, allocator
-  `1048124 KiB usable, 4028 KiB in use`, kernel heap 2048 KiB, 7 PCI
-  devices, mouse wheel yes; the 0.4.0 desktop was verified with a
-  VirtualBox screenshot at 1024x768, and the serial log shows the self-test,
-  scheduler handoff and ticking counter tasks with no fault or panic.
-  Interactive Terminal runs were not driven inside VirtualBox.
-- **Fixture build (QEMU BIOS 256M, `-TestFixtures`, dev iteration)**:
-  `reloc.exe` (relocated, `reloc-ok: base relocations applied`),
-  `bigbss.exe` (72 MiB sparse image, `bss-ok`), `memapi.exe` (`heap-ok`,
-  `heap2ok`, `valloc!`, `commit!`), `crash.exe` (fault log, exit 139,
-  desktop/shell continue) and `spin.exe` (`spin-start`/`spin-done`, exit 0,
-  UI responsive) verified; `hello.exe` output streams live with exit 0 and
-  repeated runs keep `mem` in use stable. Shell tests on that build verified
-  `set /a` compound assignments, `%*`/`%~` modifiers, `if`/`else`/`/i`,
-  `setlocal`/`endlocal`, `call :sub` + `exit /b` return and errorlevel,
-  `cmd /c`, wildcards, `if errorlevel`, `set /p`, `pause`, `title`, `color`,
-  `prompt`, history recall, wheel scroll, `start notepad`, `systeminfo`,
-  `tasklist`, `date`/`time`/`vol` and file built-ins. Escapes/redirections
-  (`^|`, quotes, `&&`/`||`, `2>`, `2>&1`) were verified in the same
-  iteration.
+  IntelliMouse wheel: yes)`. Desktop (0.4.1 watermark), start menu (0.4.1
+  header), Terminal (`Xdos [Version 0.4.1]`, `ver`, `dir /b`, `hello.exe`
+  with exit 0, `mem` -> 261628 KiB usable / 6292 KiB in use / 255336 KiB
+  free), Files/Notepad/Calculator stack, About (Version 0.4.1, 6292 KiB in
+  use / 261628 KiB usable, 2048 KiB kernel heap), Tic-Tac-Toe and 2048 were
+  captured as screenshots; serial log has self-test pass, scheduler ticks
+  and no fault/panic.
+- **QEMU BIOS, 2G, release ISO**: allocator reports `2096636 KiB usable,
+  4152 KiB in use`; kernel heap 2048 KiB, VFS 7 files, mouse wheel yes,
+  framebuffer 1024x768 @ 0xfd000000 24 bpp, desktop compositor; `mem`
+  reports 2090344 KiB free and `hello.exe` exits 0; clean serial log.
+- **QEMU UEFI (q35 + OVMF), 256M, release ISO**: GOP framebuffer `1024x768
+  @ 0x80000000 pitch 3072 bpp 24`, allocator `255756 KiB usable, 4156 KiB in
+  use`, 5 PCI devices, mouse wheel yes; desktop 0.4.1 and Terminal
+  (`ver`, `hello.exe`, `mem`) captured as screenshots. Terminal `hello.exe`
+  printed the hello line and COM1 logged `Hello from a PE32+ Windows
+  executable running on Xdos!` and `[xdos] user process exited with code 0`;
+  clean serial log.
+- **VirtualBox 7.2.14 r174565, BIOS, 1024 MB RAM / 42 MB VRAM, release ISO**:
+  VBoxVGA framebuffer `1024x768 @ 0xe0000000 pitch 4096 bpp 32`, allocator
+  `1048124 KiB usable, 4152 KiB in use`, kernel heap 2048 KiB, 7 PCI
+  devices, mouse wheel yes, VFS 7 files (12/26/2026); the 0.4.1 desktop was
+  verified with a VirtualBox screenshot at 1024x768, and the serial log shows
+  the self-test, scheduler handoff and ticking counter tasks with no fault or
+  panic. Interactive Terminal runs were not driven inside VirtualBox.
+- **Fixture build (QEMU BIOS 256M, `-TestFixtures`, dev ISO, 18 VFS files,
+  4196 KiB in use)**: `console.exe` (`console-ok`, `w41-a`, `wide-ok`,
+  green `attr-green`, `console-ok`), `envcwd.exe` (`cmda`/`cmdw`,
+  `envA:hello-env`, `envW:wide-env`, `cwdA:/home/admin`,
+  `mod:/home/admin/envcwd.exe`, `envcwd-ok`), `fileapi.exe`
+  (`file:hXllo-v041`, `fileapi-ok`; shell `type f41.txt` -> `hXllo-v041`,
+  `type f41w.txt`, `v41dir/inner.txt` -> `inner`), `find.exe` (`f41.txt`,
+  `f41w.txt`, `notes.txt`, `readme.txt`, `readme.txt`, `welcome.txt`,
+  `Documents`, `find-ok`), `clock.exe` (`clock-ok`), and `stdin.exe`
+  (redirected via `< notes.txt`, plus live Terminal runs: `alpha`/`beta` ->
+  `stdin-a:alpha`/`stdin-b:beta` exit 0; `part` + Ctrl+C -> errorlevel 130)
+  all passed. Regressions `hello.exe`, `reloc.exe`, `bigbss.exe`,
+  `memapi.exe` exited 0; `crash.exe` logged the ring-3 page fault and the
+  shell continued; `spin.exe` printed `spin-start` ... `spin-done` and
+  exited 0.
 - The v0.3.0 `scheduler::start` interrupt-masking handoff fix remains in
-  place; v0.4.0 BIOS 256M, BIOS 2G, UEFI and VirtualBox boots all reached
+  place; v0.4.1 BIOS 256M, BIOS 2G, UEFI and VirtualBox boots all reached
   the scheduler cleanly.
 
-The **v0.4.0** release ISO checksum matches the published GitHub asset
+The **v0.4.1** release ISO checksum matches the published GitHub asset
 digest recorded in [`RELEASE.md`](../../RELEASE.md), which also has the
-full v0.4.0 problem/fix list and verification matrix. The **v0.3.2** ISO
-was the previous feature release (memory, preemption and PE loader patch);
+full v0.4.1 problem/fix list, the 50-API compatibility table and the
+verification matrix. The **v0.4.0** ISO was the Terminal/shell/VFS release;
+the **v0.3.2** ISO was the 64 GiB memory/preemption/PE loader release;
 the **v0.3.1** ISO was the positioning/branding patch; the **v0.3.0** ISO
 added the first PE32+ `.exe` loader and ring-3 fixes; the **v0.2.1** ISO was
 the earlier fixed patch; the **v0.2.0** ISO was the first fixed release;

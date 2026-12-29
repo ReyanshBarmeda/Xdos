@@ -2,12 +2,13 @@
 
 | Release | Date | Status | ISO | SHA-256 |
 |---|---|---|---|---|
-| **v0.4.0** | 2026-12-25 | **Current release** | `xdos-v0.4.0.iso` (31,522,816 bytes) | `24babb96b6d0951301ef986b5e5abeae73358325409f26d28530854467c7998e` |
-| v0.3.2 | 2026-12-21 | Previous feature release (superseded by v0.4.0) | `xdos-v0.3.2.iso` (24,745,984 bytes) | `52df53adf0c1c8d7806bd698da456d969e37d2c2dea32aa3494b327e8836ba49` |
-| v0.3.1 | 2026-12-19 | Previous feature release (superseded by v0.4.0) | `xdos-v0.3.1.iso` (21,716,992 bytes) | `e93341b8e6133f8da912f30c9cfa16f60f5a09148393297d522ce36ee854e73b` |
-| v0.3.0 | 2026-12-19 | Previous feature release (superseded by v0.4.0) | `xdos-v0.3.0.iso` (21,716,992 bytes) | `587180d2c0a6dff6a9db5a8ae962236e3d3347b7bc3da18e539de21973279629` |
-| v0.2.1 | 2026-12-19 | Previous fixed patch (superseded by v0.4.0) | `xdos-v0.2.1.iso` (21,284,864 bytes) | `6a3505c6b8628a42f3e3a50e30707fc932e508630551c9b28fbb6c09897dec5a` |
-| v0.2.0 | 2026-12-19 | Previous fixed release (superseded by v0.4.0) | `xdos-v0.2.0.iso` (21,293,056 bytes) | `2fb6d66471f74511d2e38c40899f8cf1cedecd0b28ccbb5ab116fc6b9b327133` |
+| **v0.4.1** | 2026-12-26 | **Current release** | `xdos-v0.4.1.iso` (33,751,040 bytes) | `840fe80400785226405626ac080b51bb10d34295f8b0c56920fc239b3ae6c236` |
+| v0.4.0 | 2026-12-25 | Previous feature release (superseded by v0.4.1) | `xdos-v0.4.0.iso` (31,522,816 bytes) | `24babb96b6d0951301ef986b5e5abeae73358325409f26d28530854467c7998e` |
+| v0.3.2 | 2026-12-21 | Previous feature release (superseded by v0.4.1) | `xdos-v0.3.2.iso` (24,745,984 bytes) | `52df53adf0c1c8d7806bd698da456d969e37d2c2dea32aa3494b327e8836ba49` |
+| v0.3.1 | 2026-12-19 | Previous feature release (superseded by v0.4.1) | `xdos-v0.3.1.iso` (21,716,992 bytes) | `e93341b8e6133f8da912f30c9cfa16f60f5a09148393297d522ce36ee854e73b` |
+| v0.3.0 | 2026-12-19 | Previous feature release (superseded by v0.4.1) | `xdos-v0.3.0.iso` (21,716,992 bytes) | `587180d2c0a6dff6a9db5a8ae962236e3d3347b7bc3da18e539de21973279629` |
+| v0.2.1 | 2026-12-19 | Previous fixed patch (superseded by v0.4.1) | `xdos-v0.2.1.iso` (21,284,864 bytes) | `6a3505c6b8628a42f3e3a50e30707fc932e508630551c9b28fbb6c09897dec5a` |
+| v0.2.0 | 2026-12-19 | Previous fixed release (superseded by v0.4.1) | `xdos-v0.2.0.iso` (21,293,056 bytes) | `2fb6d66471f74511d2e38c40899f8cf1cedecd0b28ccbb5ab116fc6b9b327133` |
 | v0.1.0 | 2026-12-17 | **FAILED - unbootable in VirtualBox, do not use** | `xdos-v0.1.0.iso` (12,068,864 bytes) | `a618a9815d2ca9426e744fecae23b729bc3e33e53baec81dbbc5153243e4492d` |
 
 GitHub releases: <https://github.com/ReyanshBarmeda/Xdos/releases>
@@ -16,10 +17,461 @@ Release rule: after every patch, cut a new release with its own version,
 release notes, ISO checksum, and explicit problem/fix description.
 
 
-## v0.4.0 - Terminal, cmd.exe Shell and In-Memory Filesystem (current release)
+## v0.4.1 - Win32 Console and File APIs for PE32+ Programs (current release)
 
-**Status:** current release. Feature release on top of v0.3.2; supersedes
-v0.3.2, v0.3.1, v0.3.0, v0.2.1, v0.2.0 and the failed v0.1.0.
+**Status:** current release. Feature release on top of v0.4.0; supersedes
+v0.4.0, v0.3.2, v0.3.1, v0.3.0, v0.2.1, v0.2.0 and the failed v0.1.0.
+
+**Download:** [xdos-v0.4.1.iso](https://github.com/ReyanshBarmeda/Xdos/releases/download/v0.4.1/xdos-v0.4.1.iso)
+(release page: <https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.4.1>)
+
+```
+Size:   33,751,040 bytes
+SHA256: 840fe80400785226405626ac080b51bb10d34295f8b0c56920fc239b3ae6c236
+```
+
+Built from tag `v0.4.1` on `main` with `rustc 1.102.0-nightly (09a4ad6b6 2026-12-16)`
+without `-TestFixtures` (the release kernel contains `hello.exe` and none of
+the eleven regression fixture names). `grub-mkrescue` does not produce
+byte-identical ISOs across runs; the size and digest above identify the
+published asset.
+
+### Problems in v0.4.0 (fixed in this release)
+
+1. **PE32+ programs could only write to stdout, allocate memory and exit.**
+   The v0.4.0 loader exposed eight `KERNEL32.DLL` imports (`GetStdHandle`,
+   `WriteFile`, `ExitProcess`, `GetProcessHeap`, `HeapAlloc`, `HeapFree`,
+   `VirtualAlloc`, `VirtualFree`). A Windows console program could not read
+   from stdin, inspect or change console modes and text attributes, or use
+   the console APIs. The API thunk generator (`make_stub`) also only
+   marshalled four arguments, so functions with a fifth or sixth stack
+   argument (`WriteConsoleA/W`, `CreateFileA/W`) could not be called at all.
+   *Fix:* the PE API table in `src/pe.rs` now has **50 `KERNEL32.DLL`
+   imports** mapped to syscalls `0x100`-`0x131`, and `make_stub` builds
+   48-byte thunks that marshal up to six Win64 arguments: the 5th and 6th
+   stack arguments are loaded into scratch registers before the first four
+   (`RCX`, `RDX`, `R8`, `R9`) are shifted through `rdi`/`rsi`, with all
+   argument registers restored on return (verified live by `console.exe`'s
+   five-argument `WriteConsoleA` and `fileapi.exe`'s six-argument
+   `CreateFileA/W`). New console APIs: `WriteConsoleA` (8-bit bytes),
+   `WriteConsoleW` (UTF-16 decoded to UTF-8), `ReadConsoleA`, `ReadFile` on
+   stdin, `GetConsoleMode`/`SetConsoleMode` (per-process modes, defaults
+   input `0x0007` / output `0x0003`), `GetConsoleScreenBufferInfo` (80x25
+   window, cursor at 0,0, current attribute, 22-byte layout) and
+   `SetConsoleTextAttribute` (records the attribute per process and emits the
+   matching ANSI SGR foreground/background colors only when stdout is a live
+   Terminal; redirected or piped output stays raw bytes, and the attribute is
+   reset to default when the process exits). `GetStdHandle` continues to map
+   stdout/stderr/stdin to console handles 1/2/0; `WriteFile` handle 2 streams
+   to COM1 and the stderr sink.
+2. **`.exe` programs had no arguments, environment, working directory,
+   module path or live stdin.** v0.4.0 started every PE with an empty stdin
+   buffer, no command-line arguments, no environment and no cwd or module
+   path, so a console program could not read its arguments, locate its own
+   image or run interactively.
+   *Fix:* `Process` now owns per-process Win32 state (`src/process.rs`):
+   last-error code, working directory, module path, a case-insensitive
+   environment map, console modes, text attribute, file handles and find
+   handles. `run_pe` (`src/cmd/exec.rs`) receives the argument list from
+   direct execution, `run`, `start` and `call`; it builds
+   `"<absolute module path>" <args...>` into a private command-line page at
+   `0x7000_1000` (`GetCommandLineA` at `0x7000_1000`, `GetCommandLineW` at
+   `0x7000_1800`, each capped at 2 KiB including the NUL), seeds the process
+   from the shell's cwd and environment (`WinStartup`) and attaches the live
+   Terminal as stdin. `read_console_input` blocks with interrupts enabled and
+   `hlt` until a complete line is available (or the buffer fills), returning
+   one line per read; redirected/pipe stdin still returns buffered bytes and
+   EOF, and Ctrl+C retires the process with exit code 130. New APIs:
+   `GetCommandLineA/W`, `GetEnvironmentVariableA/W`,
+   `SetEnvironmentVariableA/W` (NULL value deletes; lookup is
+   case-insensitive), `GetCurrentDirectoryA/W`, `SetCurrentDirectoryA/W`
+   (relative paths resolve against the process cwd; target must be an
+   existing directory), `GetModuleFileNameA` (full ramfs path; truncates to
+   `nSize - 1` plus NUL and sets `ERROR_INSUFFICIENT_BUFFER`),
+   `GetStartupInfoA/W` (zeroed 104-byte `STARTUPINFO` with `cb = 104`),
+   `GetCurrentProcessId` and `GetCurrentThreadId` (the PID).
+3. **There were no Win32 file, directory, search or clock/error APIs.** A PE
+   could not open, create, read, write, seek, size, close, stat or delete
+   files, create folders, enumerate wildcard matches, or query last error,
+   tick counts, sleep and wall-clock time.
+   *Fix:* a per-process Win32 file layer on top of VFS v2:
+   - `CreateFileA/W` resolves relative to the process cwd and accepts read
+     access (`GENERIC_READ`/`FILE_READ_DATA`) and write access
+     (`GENERIC_WRITE`/`FILE_WRITE_DATA`/`FILE_APPEND_DATA`) with the five
+     standard dispositions: `CREATE_NEW` (fails `ERROR_FILE_EXISTS` if
+     present), `CREATE_ALWAYS` (truncates/creates; readonly rejected on
+     write), `OPEN_EXISTING` (`ERROR_FILE_NOT_FOUND`; directories fail
+     `ERROR_ACCESS_DENIED`), `OPEN_ALWAYS` (creates if missing) and
+     `TRUNCATE_EXISTING` (requires write access). Share, security and flags
+     parameters are ignored. File handles start at `0x100`.
+   - `ReadFile` reads from the current position and advances it (0 bytes at
+     EOF; stdin handles 0 go to the console path; stdout/stderr handles fail
+     with `ERROR_INVALID_HANDLE`); `WriteFile` works on console handles 1/2
+     and on file handles, writing at the current position, zero-filling if
+     the position is past EOF, and failing with `ERROR_DISK_FULL` past the
+     16 MiB volume; `SetFilePointer` takes a signed 32-bit `LONG` offset when
+     no high pointer is supplied or a 64-bit low/high distance otherwise,
+     supports `FILE_BEGIN`/`FILE_CURRENT`/`FILE_END`, and fails
+     `ERROR_NEGATIVE_SEEK` on a negative result; `GetFileSize` fills the high
+     dword when requested; `CloseHandle` closes file and find handles (and
+     accepts console pseudo-handles 0..2 as a no-op); `GetFileAttributesA`
+     returns `FILE_ATTRIBUTE_DIRECTORY` `0x10` (plus any ramfs `R`/`H`/`S`
+     bits) for folders, the ramfs `R`/`H`/`S`/`A` bits mapped to
+     `0x1`/`0x2`/`0x4`/`0x20` for files, or `FILE_ATTRIBUTE_NORMAL` `0x80`
+     for unmarked files; `DeleteFileA` deletes files only; `CreateDirectoryA`
+     creates one directory level and sets `ERROR_ALREADY_EXISTS` if it
+     exists.
+   - `FindFirstFileA`/`FindNextFileA`/`FindClose` resolve a pattern against
+     the cwd, snapshot matching entries with the VFS wildcard matcher
+     (`*.*` and `*` both mean `*`), and fill a 320-byte `WIN32_FIND_DATAA`:
+     attributes, three FILETIMEs derived from the RTC modification time, a
+     64-bit file size, and the name at offset 44. Find handles start at
+     `0x10000000`. No match gives `ERROR_FILE_NOT_FOUND`, exhaustion gives
+     `ERROR_NO_MORE_FILES` (18), a stale handle gives
+     `ERROR_INVALID_HANDLE` (6).
+   - `GetLastError`/`SetLastError`, `GetTickCount`/`GetTickCount64` (PIT
+     uptime milliseconds, low 32 bits or full 64 bits),
+     `QueryPerformanceCounter` (raw `rdtsc`), `Sleep` (interruptible
+     `hlt` loop against PIT uptime; Ctrl+C can retire the process) and
+     `GetSystemTime`/`GetLocalTime` (16-byte `SYSTEMTIME` from the CMOS RTC,
+     including the weekday; no timezone conversion).
+   - Win32 error codes used across these APIs: `2` file not found, `3` path
+     not found, `5` access denied, `6` invalid handle, `18` no more files,
+     `80` file exists, `87` invalid parameter, `112` disk full, `122`
+     insufficient buffer, `123` invalid name, `131` negative seek, `145`
+     directory not empty, `183` already exists, `203` environment variable
+     not found, `267` directory. All user pointers and lengths are validated
+     with `security::verify_user_buffer` before access.
+4. **No fixtures covered the console/file APIs, and version/docs/screenshots
+   still said 0.4.0.** The five v0.4.0 regression fixtures only exercised base
+   relocations, large `.bss`, heap/`VirtualAlloc`, fault isolation and
+   preemption.
+   *Fix:* `tools/make-test-exes.py` adds six PE32+ fixtures (Python standard
+   library only, embedded in ramfs only with `-TestFixtures`):
+   `console.exe` (5,120 bytes; `WriteFile`, five-argument `WriteConsoleA`,
+   UTF-16 `WriteConsoleW`, `GetConsoleMode`/`SetConsoleMode`,
+   `GetConsoleScreenBufferInfo`, `SetConsoleTextAttribute`,
+   `GetStartupInfoA/W`, `GetCurrentProcessId`/`GetCurrentThreadId`,
+   `GetLastError`), `stdin.exe` (3,584 bytes; `ReadFile` and `ReadConsoleA`
+   from redirected and live Terminal stdin), `envcwd.exe` (8,192 bytes;
+   `GetCommandLineA/W`, `Get/SetEnvironmentVariableA/W`,
+   `Get/SetCurrentDirectoryA/W`, `GetModuleFileNameA`), `fileapi.exe` (7,680
+   bytes; `CreateFileA/W`, `ReadFile`, `WriteFile`, `SetFilePointer`,
+   `GetFileSize`, `CloseHandle`, `GetFileAttributesA`, `DeleteFileA`,
+   `CreateDirectoryA`), `find.exe` (5,632 bytes; `FindFirstFileA`,
+   `FindNextFileA`, `FindClose`) and `clock.exe` (4,096 bytes;
+   `GetTickCount`/`GetTickCount64`, `QueryPerformanceCounter`, `Sleep`,
+   `GetSystemTime`/`GetLocalTime`, `SetLastError`/`GetLastError`). Bugs
+   uncovered during bring-up were in the test programs, not Xdos (wide
+   strings must be compared as UTF-16 code units, short reads must use
+   word-sized loads, and comparisons after `cmp` must not call
+   flag-clobbering load helpers); all fixtures were fixed and re-verified.
+   Version strings, GRUB label and theme background, About, shell `ver`/`%V`,
+   seeded ramfs README/MOTD, README/admin docs and all nine screenshots were
+   regenerated for 0.4.1 (`Cargo.toml`, `Cargo.lock`, `grub.cfg`,
+   `src/cmd/mod.rs`, `src/apps/about.rs`, `src/gui/desktop.rs`,
+   `src/gui/mod.rs`, `src/vfs/ramfs.rs`, `tools/gen-grub-theme.py`).
+
+### What is in v0.4.1
+
+- **Real Win32 console APIs** - `WriteConsoleA/W`, `ReadConsoleA`,
+  stdin `ReadFile`, `GetConsoleMode`/`SetConsoleMode`,
+  `GetConsoleScreenBufferInfo`, `SetConsoleTextAttribute` with ANSI color on
+  the live Terminal and clean reset on exit.
+- **Per-process Win32 startup and environment** - `GetCommandLineA/W` (quoted
+  module path plus arguments at `0x7000_1000`), `GetStartupInfoA/W`,
+  `GetCurrentProcessId`/`GetCurrentThreadId`, `Get/SetEnvironmentVariableA/W`,
+  `Get/SetCurrentDirectoryA/W`, `GetModuleFileNameA`.
+- **Win32 files, directories and wildcard search** - `CreateFileA/W`,
+  `ReadFile`, `WriteFile`, `SetFilePointer`, `GetFileSize`, `CloseHandle`,
+  `GetFileAttributesA`, `DeleteFileA`, `CreateDirectoryA`,
+  `FindFirstFileA`/`FindNextFileA`/`FindClose` with `WIN32_FIND_DATAA`
+  (attributes, RTC FILETIMEs, size, name).
+- **Last error, ticks, sleep and wall clock** - `GetLastError`/`SetLastError`,
+  `GetTickCount`/`GetTickCount64`, `QueryPerformanceCounter`, `Sleep`,
+  `GetSystemTime`/`GetLocalTime`.
+- **Live Terminal stdin for PE programs** - blocking line-buffered
+  `ReadFile(stdin)`/`ReadConsoleA` with Ctrl+C cancellation (exit code 130),
+  alongside redirected/pipe stdin and raw-byte capture for redirected output.
+- **50 `KERNEL32.DLL` imports** mapped to syscalls `0x100`-`0x131`, with
+  up-to-six-argument Win64 thunks (`STUB_STRIDE = 48`).
+- **Carries v0.4.0** - Windows-style dark Terminal, cmd.exe-style shell with
+  batch language and pipelines, hierarchical in-memory VFS v2 with RTC
+  timestamps, draggable/maximizable windows, IntelliMouse wheel.
+- **Carries v0.3.2/v0.3.0** - 64 GiB direct map and frame allocator,
+  per-task kernel stacks, preemptible ring-3 tasks, fault isolation (exit
+  code 139), sparse/relocatable PE32+ loader up to 1 GiB image / 128 MiB
+  mapped / 96 sections, 1 MiB user stack, 768 MiB process heap,
+  `VirtualAlloc`/`VirtualFree`, COM1 boot diagnostics, 16/24/32 bpp
+  framebuffer support with text-mode fallback, branded GRUB2 theme and boot
+  splash.
+- **Feature-gated regression fixtures** - eleven fixtures total
+  (`reloc.exe`, `bigbss.exe`, `memapi.exe`, `crash.exe`, `spin.exe`,
+  `console.exe`, `stdin.exe`, `envcwd.exe`, `fileapi.exe`, `find.exe`,
+  `clock.exe`); embedded only with `-TestFixtures`, never in release ISOs.
+  Release kernels embed only `hello.exe`.
+
+### Win32 API compatibility (v0.4.1)
+
+Only `KERNEL32.DLL` imports are accepted, **by name** (hint/name imports; no
+ordinals), up to 64 import descriptors and 256 imports per DLL. The 50
+implemented functions are:
+
+| Area | APIs |
+|---|---|
+| Console output | `GetStdHandle`, `WriteFile`, `WriteConsoleA`, `WriteConsoleW`, `GetConsoleMode`, `SetConsoleMode`, `GetConsoleScreenBufferInfo`, `SetConsoleTextAttribute` |
+| Console input | `ReadFile` (stdin), `ReadConsoleA` |
+| Process and startup | `ExitProcess`, `GetCommandLineA`, `GetCommandLineW`, `GetStartupInfoA`, `GetStartupInfoW`, `GetCurrentProcessId`, `GetCurrentThreadId`, `GetModuleFileNameA` |
+| Environment | `GetEnvironmentVariableA`, `GetEnvironmentVariableW`, `SetEnvironmentVariableA`, `SetEnvironmentVariableW` |
+| Directories | `GetCurrentDirectoryA`, `GetCurrentDirectoryW`, `SetCurrentDirectoryA`, `SetCurrentDirectoryW` |
+| Memory | `GetProcessHeap`, `HeapAlloc`, `HeapFree`, `VirtualAlloc`, `VirtualFree` |
+| Files | `CreateFileA`, `CreateFileW`, `ReadFile`, `WriteFile`, `SetFilePointer`, `GetFileSize`, `CloseHandle`, `GetFileAttributesA`, `DeleteFileA`, `CreateDirectoryA` |
+| Search | `FindFirstFileA`, `FindNextFileA`, `FindClose` |
+| Errors and clock | `GetLastError`, `SetLastError`, `GetTickCount`, `GetTickCount64`, `QueryPerformanceCounter`, `Sleep`, `GetSystemTime`, `GetLocalTime` |
+
+(`ReadFile` and `WriteFile` serve both console and file handles.)
+
+**Implemented semantics and limits:**
+
+- All handle-based paths resolve relative names against the process's own
+  cwd through VFS v2 (case-insensitive, `/` separators). Changing the PE's
+  cwd or environment affects only that process; changes do not leak back to
+  the shell.
+- `CreateFileA/W` supports read/write access and the five dispositions listed
+  above; share mode, security attributes, creation flags and templates are
+  ignored. Opening a directory as a file fails with `ERROR_ACCESS_DENIED`
+  (no directory handles). File handles and find handles are per-process;
+  they are also closed when the process exits.
+- `WriteFile`/`WriteConsoleA` accept at most 16 MiB / 1 MiB per call and
+  stream in 16 KiB chunks (`WriteConsoleW` accepts up to 512 Ki UTF-16 code
+  units). Console input (`ReadFile(stdin)`/`ReadConsoleA`) reads at most
+  64 KiB per call; file reads are capped at the 16 MiB volume; every
+  destination range is validated in full. Captured pipe/redirect output and
+  stderr are capped by the shell's existing buffers.
+- `SetConsoleTextAttribute` only affects rendering on a live Terminal
+  (ANSI SGR `30-37`/`90-97` and `40-47`/`100-107`); the shell resets SGR on
+  process exit. `GetConsoleScreenBufferInfo` is a static 80x25 view, not a
+  live cursor/cell buffer.
+- `GetCommandLineA`/`W` reflect only the arguments passed to the `.exe`
+  invocation (quoted absolute module path first); there is no `argv[0]`
+  rewriting or `STARTUPINFO` field population beyond `cb`. `GetModuleFileNameA`
+  ignores `hModule`. `GetEnvironmentVariableA/W` expose a snapshot of the
+  shell environment at launch. `GetCurrentDirectoryA/W` returns the exact
+  required size including NUL when the buffer is too small.
+- `GetLocalTime` and `GetSystemTime` both return the CMOS RTC reading; there
+  is no timezone/DST handling. `QueryPerformanceCounter` is the raw TSC and
+  `GetTickCount*` wraps with PIT uptime; `Sleep` blocks in `hlt` and can be
+  interrupted by Ctrl+C.
+- The `A` variants use UTF-8 bytes in this implementation (the shell and
+  VFS strings are UTF-8); the `W` variants encode/decode UTF-16.
+
+**Not implemented (still missing):** DLL loading of any kind; all APIs from
+DLLs other than `KERNEL32.DLL`; ordinal imports; wide file-management APIs
+other than `CreateFileW` (`DeleteFileW`/`GetFileAttributesW`/`FindFirstFileW`/
+`FindNextFileW`/`CreateDirectoryW`/`RemoveDirectoryW`/`MoveFileW`/`CopyFileW`
+are absent); `MoveFile*`, `CopyFile*`, `RemoveDirectory*`, `GetFullPathName*`,
+`GetTempPath*`, `GetFileTime`/`SetFileTime`, `GetFileInformationByHandle`,
+`FlushFileBuffers`, `SetEndOfFile`, `GetFileType`, `ReadConsoleW`,
+`ReadConsoleInput*`, `GetConsoleCP`/`SetConsoleCP`, `GetEnvironmentStrings*`,
+`ExpandEnvironmentStrings*`, `GetCurrentProcess`/`GetCurrentThread`,
+`DuplicateHandle`, `CreateProcess*`, `WaitForSingleObject`,
+`GetExitCodeProcess`, threads, synchronization objects, TLS, SEH,
+structured exception handling, the registry, GUI/user32, networking/Winsock,
+and CRT runtimes (`ucrtbase`/MSVCRT). Real Windows applications and games
+(Chrome, VS Code, CS 1.6, etc.) therefore still do not run.
+
+### v0.4.1 verification matrix
+
+All release-ISO checks below used the published 33,751,040-byte ISO unless
+marked as a fixture build.
+
+- **QEMU BIOS (i440FX + VGA VBE), 256M, release ISO:** serial log shows
+  `frame allocator: 261628 KiB usable, 4152 KiB in use`, `kernel heap:
+  2048 KiB mapped`, `VFS (ramfs) mounted (7 files, 12/25/2026)`, PCI list
+  (6 devices), `PS/2 mouse enabled (polled, IntelliMouse wheel: yes)`,
+  `framebuffer 1024x768 @ 0xfd000000 pitch 3072 bpp 24`, desktop 0.4.1 and
+  scheduler ticks with no fault or panic. Screenshots captured for the GRUB
+  menu (`Xdos OS 0.4.1 - Graphical Desktop`, themed background), desktop
+  (0.4.1 watermark), start menu (0.4.1 header), Terminal, Files/Notepad/
+  Calculator stack, About (Version 0.4.1, `x86_64 | Rust no_std`,
+  `6292 KiB in use / 261628 KiB usable, 2048 KiB kernel heap`, `3 tasks, PIT
+  100 Hz`), Tic-Tac-Toe and 2048. Terminal: `ver` prints
+  `Xdos [Version 0.4.1]`; `dir /b` lists `Documents`, `hello.exe`,
+  `notes.txt`, `readme.txt`; `hello.exe` prints
+  `Hello from a PE32+ Windows executable running on Xdos!` and returns to
+  the prompt; `mem` reports `physical memory: 261628 KiB usable, 6292 KiB in
+  use (255336 KiB free)` and `heap: 2048 KiB mapped`.
+- **QEMU BIOS, 2G, release ISO:** serial log shows `frame allocator:
+  2096636 KiB usable, 4152 KiB in use`, `kernel heap: 2048 KiB mapped`, VFS
+  7 files, framebuffer `1024x768 @ 0xfd000000 pitch 3072 bpp 24`, clean
+  desktop boot and `[xdos] user process exited with code 0` for
+  `hello.exe`; Terminal `mem` reports `2096636 KiB usable, 6292 KiB in use
+  (2090344 KiB free)`, `heap: 2048 KiB mapped`.
+- **QEMU UEFI (q35 + OVMF edk2), 256M, release ISO:** GOP framebuffer
+  `1024x768 @ 0x80000000 pitch 3072 bpp 24`, allocator `255756 KiB usable,
+  4156 KiB in use`, 5 PCI devices, VFS 7 files, mouse wheel yes. Desktop
+  0.4.1 and UEFI Terminal (`ver` -> `Xdos [Version 0.4.1]`, `hello.exe` ->
+  hello line, `mem` -> `255756 KiB usable, 6296 KiB in use (249460 KiB
+  free)`) captured as screenshots; serial log has `Hello from a PE32+
+  Windows executable running on Xdos!` and `[xdos] user process exited with
+  code 0`, clean ticks, no panic.
+- **VirtualBox 7.2.14 r174565, BIOS, 1024 MB RAM / 42 MB VRAM, VBoxVGA,
+  release ISO:** serial log shows `frame allocator: 1048124 KiB usable, 4152 KiB in
+  use`, `VFS (ramfs) mounted (7 files, 12/26/2026)`, 7 PCI devices,
+  `PS/2 mouse enabled (polled, IntelliMouse wheel: yes)`, `framebuffer
+  1024x768 @ 0xe0000000 pitch 4096 bpp 32`, and `[ ok ] self-test passed`;
+  VirtualBox screenshot verified at 1024x768 showing the 0.4.1 desktop,
+  taskbar, clock and watermark. Interactive Terminal runs were not driven
+  inside VirtualBox.
+- **Fixture build (QEMU BIOS 256M, `-TestFixtures`, dev ISO): 7 VFS files
+  plus 11 fixtures (18 files), allocator `261628 KiB usable, 4196 KiB in
+  use`.** All six new fixtures exited 0 and printed their `-ok` markers:
+  - `console.exe`: `console-ok`, `w41-a` (WriteConsoleA), `wide-ok`
+    (WriteConsoleW), `attr-green` rendered with the ANSI SGR emitted by
+    `SetConsoleTextAttribute`, `console-ok`; console modes, screen buffer
+    info and startup/process-id checks passed.
+  - `envcwd.exe`: `cmda`, `cmdw`, `envA:hello-env`, `envW:wide-env`,
+    `cwdA:/home/admin`, `mod:/home/admin/envcwd.exe`, `envcwd-ok`
+    (command-line A/W, case-insensitive env lookup, cwd/module
+    verification).
+  - `fileapi.exe`: `file:hXllo-v041`, `fileapi-ok`; afterwards the shell
+    `type f41.txt` printed `hXllo-v041` (seek + overwrite), `type f41w.txt`
+    worked (wide `CreateFileW`), `type v41dir/inner.txt` printed `inner`
+    (directory created by the PE) and `dir v41dir` listed 1 file
+    `inner.txt`.
+  - `find.exe`: `f41.txt`, `f41w.txt`, `notes.txt`, `readme.txt`,
+    `readme.txt`, `welcome.txt`, `Documents` (patterns `*.txt`,
+    `readme.tx?`, `Documents/*.txt`), `find-ok`.
+  - `clock.exe`: `clock-ok` (tick counts, QPC, Sleep, system/local time,
+    last-error set/get).
+  - `stdin.exe < notes.txt`: exit 0, printed `stdin-a:` followed by the
+    redirected notes text and `stdin-b:` followed by the remaining buffered
+    bytes. Interactive live
+    Terminal run: typed `alpha` Enter and `beta` Enter -> echoed, printed
+    `stdin-a:alpha` and `stdin-b:beta`, exit 0. A second live run typed
+    `part` then Ctrl+C -> prompt returned immediately and
+    `echo %errorlevel%` printed `130`.
+  - Regressions on the same build: `hello.exe`, `reloc.exe`, `bigbss.exe`
+    and `memapi.exe` exit 0; `crash.exe` still logs `[xdos] user process
+    fault (pid 37, task 'pe-exe'): page fault at 0x0 (protection violation,
+    write) at rip 0x140001002` and the shell continues; `spin.exe` prints
+    `spin-start` ... `spin-done` and exits 0.
+- **Release-binary check:** `strings`-equivalent scan of `build/xdos.bin`
+  (19,882,944 bytes) found `Xdos [Version 0.4.1]` and `hello.exe`, no
+  `0.4.0`, and none of the eleven fixture names (`console.exe`, `stdin.exe`,
+  `envcwd.exe`, `fileapi.exe`, `find.exe`, `clock.exe`, `reloc.exe`,
+  `bigbss.exe`, `memapi.exe`, `crash.exe`, `spin.exe`).
+
+### Scope and compatibility limits (please read)
+
+- The loader remains a **freestanding PE32+/AMD64 console loader** for
+  `KERNEL32.DLL`-only images, not Wine and not a Win32/NT subsystem. Image
+  limits: `SizeOfImage` <= 1 GiB, <= 128 MiB mapped bytes, <= 96 sections,
+  relocations ABS/HIGH/LOW/HIGHLOW/DIR64 (<= 1,000,000 fixups). No TLS, SEH,
+  threads, DLL loading, process creation, registry, GUI, networking or CRT
+  imports; imports must be by name (no ordinals) from `KERNEL32.DLL` and
+  limited to the 50 functions listed above.
+- **Chrome, VS Code, CS 1.6 and other real Windows applications/games do not
+  run.** They need a DLL loader, thousands of Win32/NT APIs, threads/TLS/
+  SEH, a GUI toolkit, networking, sound, drivers and far more memory and
+  storage support than Xdos has today. Use the built-in Files app or the
+  Terminal/PE file APIs (over ramfs) for basic file management.
+- **No disk, USB, network or persistent storage driver.** Anything a PE
+  writes with the Win32 file APIs lands in the in-memory ramfs (16 MiB
+  volume) and resets on reboot. Arbitrary `.exe` files can only be supplied
+  by embedding them in ramfs (`include_bytes!` in `src/vfs/ramfs.rs`), so
+  real downloaded executables cannot be loaded yet.
+- **One user process at a time, single CPU.** The shell runs one PE to
+  completion before starting another; there is no `CreateProcess`, job
+  object or multi-process shell. There is still no APIC/SMP, no hardware
+  acceleration, a fixed 2 MiB kernel heap, no timezone/NTP and no swap.
+- **Win32 fidelity is intentionally partial.** Console mode flags are stored
+  but input remains line-buffered; console attributes are SGR on a live
+  Terminal only; `GetSystemTime`/`GetLocalTime` return the same RTC value;
+  no timezone/DST, no directory handles, no file sharing/locking, no file
+  times beyond RTC mtime, no attributes setter, and handle tables are
+  reclaimed only at process exit. See the API compatibility section above
+  for the exact list.
+
+### Boot it
+
+QEMU BIOS:
+
+```
+qemu-system-x86_64 -cdrom xdos-v0.4.1.iso -m 256M
+```
+
+QEMU BIOS with 2 GiB:
+
+```
+qemu-system-x86_64 -cdrom xdos-v0.4.1.iso -m 2G
+```
+
+QEMU UEFI (q35 + OVMF):
+
+```
+cp /usr/share/qemu/edk2-i386-vars.fd ovmf-vars.fd
+qemu-system-x86_64 -machine q35 -m 256M \
+    -drive if=pflash,format=raw,readonly=on,file=/usr/share/qemu/edk2-x86_64-code.fd \
+    -drive if=pflash,format=raw,file=ovmf-vars.fd \
+    -cdrom xdos-v0.4.1.iso -net none
+```
+
+VirtualBox (BIOS, verified configuration): create a fresh 64-bit VM
+(`Other_64`) with PAE/long mode enabled, 1024 MB RAM, 42 MB VRAM, VBoxVGA,
+the default PS/2 mouse, attach `xdos-v0.4.1.iso` to the optical drive,
+optionally route COM1 to a file, and start it:
+
+```
+VBoxManage createvm --name xdos --ostype Other_64 --register
+VBoxManage modifyvm xdos --memory 1024 --vram 42 --graphicscontroller vboxvga \
+    --x86-pae=on --x86-long-mode=on --boot1 dvd --boot2 none
+VBoxManage storagectl xdos --name IDE --add ide
+VBoxManage storageattach xdos --storagectl IDE --port 1 --device 0 \
+    --type dvddrive --medium xdos-v0.4.1.iso
+VBoxManage modifyvm xdos --uart1 0x3F8 4 --uartmode1 file /tmp/xdos-serial.log
+VBoxManage startvm xdos --type headless
+```
+
+If VirtualBox shows a black screen, check COM1 for `XDOS-BOOT-ERROR: code 2`
+(long mode disabled) and make sure no stale saved state is restored
+(`VBoxManage discardstate xdos`).
+
+In the desktop, open **Terminal** and type:
+
+```
+hello.exe
+ver
+dir /b
+```
+
+To build a development ISO that also embeds the eleven regression fixtures
+(`console.exe`, `stdin.exe`, `envcwd.exe`, `fileapi.exe`, `find.exe`,
+`clock.exe` plus the five older fixtures), use
+`.\build-windows.ps1 iso -TestFixtures` (or `make` with Cargo feature
+`test-fixtures`) and try for example:
+
+```
+console.exe
+envcwd.exe
+fileapi.exe
+find.exe
+clock.exe
+stdin.exe < notes.txt
+stdin.exe
+```
+
+Always rebuild a release ISO **without** `-TestFixtures` afterwards; the
+release kernel embeds only `hello.exe`. Fixtures are rebuilt with
+`python tools/make-test-exes.py`.
+
+
+## v0.4.0 - Terminal, cmd.exe Shell and In-Memory Filesystem (superseded by v0.4.1)
+
+**Status:** previous feature release, superseded by v0.4.1. Feature release
+on top of v0.3.2; supersedes v0.3.2, v0.3.1, v0.3.0, v0.2.1, v0.2.0 and the
+failed v0.1.0. v0.4.1 builds on it with real Win32 console, environment,
+file, directory, find, error and clock APIs.
 
 **Download:** [xdos-v0.4.0.iso](https://github.com/ReyanshBarmeda/Xdos/releases/download/v0.4.0/xdos-v0.4.0.iso)
 (release page: <https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.4.0>)
@@ -206,11 +658,12 @@ published asset.
   `more`, `tree`, `attrib`).
 
 
-## v0.3.2 - Memory, Preemption and PE Loader Patch (superseded by v0.4.0)
+## v0.3.2 - Memory, Preemption and PE Loader Patch (superseded by v0.4.1)
 
-**Status:** previous feature release, superseded by v0.4.0. Feature and
+**Status:** previous feature release, superseded by v0.4.1. Feature and
 stability patch on top of v0.3.1; supersedes v0.3.1, v0.3.0, v0.2.1,
-v0.2.0 and the failed v0.1.0.
+v0.2.0 and the failed v0.1.0. v0.4.1 builds on it with real Win32 console
+and file APIs for PE32+ programs.
 
 **Download:** [xdos-v0.3.2.iso](https://github.com/ReyanshBarmeda/Xdos/releases/download/v0.3.2/xdos-v0.3.2.iso)
 (release page: <https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.3.2>)
@@ -490,14 +943,13 @@ Regression fixtures are rebuilt with `python tools/make-test-exes.py` and
 are embedded only when building with `-TestFixtures`.)
 
 
-## v0.3.1 - Positioning and Branding Patch (previous feature release, superseded by v0.3.2)
+## v0.3.1 - Positioning and Branding Patch (previous feature release, superseded by v0.4.1)
 
-**Status:** previous feature release, superseded by v0.3.2. Positioning and
+**Status:** previous feature release, superseded by v0.4.1. Positioning and
 branding patch on top of v0.3.0; supersedes v0.3.0, v0.2.1, v0.2.0 and the
 failed v0.1.0. Xdos is an independent x86_64 operating system project, not
-a hobby kernel. v0.3.2 builds on it with a 64 GiB direct map, preemptible
-ring-3 user mode, fault isolation, address-space teardown and an expanded
-PE loader.
+a hobby kernel. v0.4.1 builds on it with the Terminal/shell/VFS work and
+real Win32 console and file APIs for PE32+ programs.
 
 **Download:** [xdos-v0.3.1.iso](https://github.com/ReyanshBarmeda/Xdos/releases/download/v0.3.1/xdos-v0.3.1.iso)
 (release page: <https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.3.1>)
@@ -651,12 +1103,14 @@ run hello.exe
 generated `assets/exe/hello.exe` is committed and embedded in the kernel.)
 
 
-## v0.3.0 - PE32+ `.exe` Support (previous feature release, superseded by v0.3.2)
+## v0.3.0 - PE32+ `.exe` Support (previous feature release, superseded by v0.4.1)
 
-**Status:** previous feature release, superseded by v0.3.2. Kept for
+**Status:** previous feature release, superseded by v0.4.1. Kept for
 history; v0.3.1 removed the "hobby kernel"/"hobby OS" framing and refreshed
-0.3.1 branding, and v0.3.2 adds the 64 GiB direct map, preemptible ring-3
-with fault isolation, address-space teardown and the expanded PE loader.
+0.3.1 branding, v0.3.2 added the 64 GiB direct map, preemptible ring-3
+with fault isolation, address-space teardown and the expanded PE loader,
+v0.4.0 added the Terminal/shell/VFS, and v0.4.1 adds real Win32 console and
+file APIs for PE32+ programs.
 
 **Download:** [xdos-v0.3.0.iso](https://github.com/ReyanshBarmeda/Xdos/releases/download/v0.3.0/xdos-v0.3.0.iso)
 (release page: <https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.3.0>)
@@ -777,12 +1231,14 @@ Built from tag `v0.3.0` on `main` with `rustc 1.102.0-nightly (09a4ad6b6 2026-12
 | VirtualBox | BIOS | **Not run** - VirtualBox was not available in the build/test environment |
 
 
-## v0.2.1 - Rendering Performance Patch (superseded by v0.3.2)
+## v0.2.1 - Rendering Performance Patch (superseded by v0.4.1)
 
-**Status:** previous fixed patch release, superseded by v0.3.2. Kept for
+**Status:** previous fixed patch release, superseded by v0.4.1. Kept for
 history; v0.3.0 added PE `.exe` support, v0.3.1 removed hobby-kernel
-framing, and v0.3.2 adds the 64 GiB direct map, user-mode preemption and
-fault isolation, teardown and the expanded PE loader.
+framing, v0.3.2 added the 64 GiB direct map, user-mode preemption and
+fault isolation, teardown and the expanded PE loader, v0.4.0 added the
+Terminal/shell/VFS, and v0.4.1 adds real Win32 console and file APIs for
+PE32+ programs.
 
 **Download:** [xdos-v0.2.1.iso](https://github.com/ReyanshBarmeda/Xdos/releases/download/v0.2.1/xdos-v0.2.1.iso)
 (release page: <https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.2.1>)
@@ -824,9 +1280,9 @@ Built from tag `v0.2.1` on `main` with `rustc 1.102.0-nightly`.
 - VirtualBox: not run (unavailable in the test environment).
 
 
-## v0.2.0 - Graphical Desktop (superseded by v0.3.2)
+## v0.2.0 - Graphical Desktop (superseded by v0.4.1)
 
-**Status:** previous fixed release, superseded by v0.3.2. Kept for history.
+**Status:** previous fixed release, superseded by v0.4.1. Kept for history.
 
 **Download:** [xdos-v0.2.0.iso](https://github.com/ReyanshBarmeda/Xdos/releases/download/v0.2.0/xdos-v0.2.0.iso)
 (release page: <https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.2.0>)

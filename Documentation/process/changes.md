@@ -33,7 +33,7 @@ Linux requirements
   (`python3 tools/make-test-exes.py`) use only the standard library
   (`zlib`, `struct`) to write PNGs and PE32+ files, so Pillow, MinGW and
   other compilers are not required. Generated assets are committed
-  (`boot/grub/theme/`, `assets/exe/hello.exe` and the five fixture
+  (`boot/grub/theme/`, `assets/exe/hello.exe` and the eleven fixture
   executables), so a normal kernel build does not need Python. The
   fixtures are embedded into ramfs only when the `test-fixtures` Cargo
   feature is enabled (`build-windows.ps1 -TestFixtures`), never in release
@@ -110,7 +110,7 @@ GRUB theme assets and ISO contents
 The bootloader menu theme lives in `boot/grub/theme/`:
 
 - `background.png` - 1024x768 24-bit PNG with dark blue gradient, Xdos logo
-  and wordmark, and footer text (currently 0.4.0).
+  and wordmark, and footer text (currently 0.4.1).
 - `menu_*.png`, `select_*.png`, `terminal_box_*.png` - RGBA 9-slice pixmaps
   for the menu rows, highlighted selection and GRUB terminal box.
 - `theme.txt` - GRUB theme layout (title hidden, boot menu at 22%/39%,
@@ -121,7 +121,7 @@ Regenerate them at any time with:
     python3 tools/gen-grub-theme.py
 
 The generator also draws the version tagline into `background.png`, so run
-it after bumping the version (0.4.0 is the current version). Both `Makefile`
+it after bumping the version (0.4.1 is the current version). Both `Makefile`
 (`make iso`) and `build-windows.ps1 iso` copy `grub.cfg` and
 `boot/grub/theme/` into the ISO tree under `/boot/grub/`. The GRUB
 configuration sets `gfxmode=1024x768x32,1024x768x24,800x600x32,800x600x24,auto`
@@ -143,15 +143,18 @@ Development regression fixtures are built separately with:
 
     python3 tools/make-test-exes.py
 
-It writes `assets/exe/reloc.exe` (3,072 bytes), `bigbss.exe` (2,560 bytes),
-`memapi.exe` (3,072 bytes), `crash.exe` (2,048 bytes) and `spin.exe`
-(2,560 bytes). They are committed as sources for repeatable testing, but
-`src/vfs/ramfs.rs` includes them only behind
+It writes eleven fixtures: `reloc.exe` (3,072 bytes), `bigbss.exe` (2,560
+bytes), `memapi.exe` (3,072 bytes), `crash.exe` (2,048 bytes), `spin.exe`
+(2,560 bytes), `console.exe` (5,120 bytes), `stdin.exe` (3,584 bytes),
+`envcwd.exe` (8,192 bytes), `fileapi.exe` (7,680 bytes), `find.exe` (5,632
+bytes) and `clock.exe` (4,096 bytes). They are committed as sources for
+repeatable testing, but `src/vfs/ramfs.rs` includes them only behind
 `#[cfg(feature = "test-fixtures")]`. Release builds (`make iso`,
 `build-windows.ps1 iso` or `cargo build` without `--features
 test-fixtures`) embed only `hello.exe`; `build-windows.ps1 iso
 -TestFixtures` builds a dev ISO with the fixtures for the relocation,
-`.bss`, heap/`VirtualAlloc`, fault-isolation and preemption checks. Always
+`.bss`, heap/`VirtualAlloc`, fault-isolation, preemption, Win32 console,
+stdin, environment/cwd, file/directory, find and clock/error checks. Always
 rebuild a clean release ISO without the flag after testing.
 
 The kernel Multiboot2 header (`boot/boot.S`) requests a 1024x768 linear
@@ -188,7 +191,7 @@ Tool-specific notes
 - `grub.cfg` embeds a `multiboot2 /boot/xdos.bin` command, while GRUB
   automatically bundles its own core image, fonts and modules via
   `grub-mkrescue`.
-- UEFI test invocation used during 0.2.x/0.3.x/0.4.0 development (run from
+- UEFI test invocation used during 0.2.x/0.3.x/0.4.x development (run from
   the repo root, reusing an imported Alpine WSL distro):
 
       cp /usr/share/qemu/edk2-i386-vars.fd build/ovmf-vars.fd
@@ -202,8 +205,9 @@ Tool-specific notes
   uses the simpler `qemu-system-x86_64 -cdrom build/xdos.iso -m 256M
   -serial file:build/serial.log -monitor stdio -no-reboot`. Add `-m 2G` to
   verify the 64 GiB frame allocator with more than 1 GiB of RAM; the
-  release v0.4.0 build reported 2,096,636 KiB usable under `-m 2G` (and
-  261,628 KiB at 256M, 255,756 KiB at 256M under UEFI).
+  release v0.4.1 build reported 2,096,636 KiB usable under `-m 2G` (and
+  261,628 KiB at 256M, 255,756 KiB at 256M under UEFI; VirtualBox 1024 MB
+  reported 1,048,124 KiB usable).
 - `hello.exe` or `run hello.exe` from the desktop Terminal streams the PE
   program's output live (`Hello from a PE32+ Windows executable running on
   Xdos!`) and returns to the prompt with `errorlevel` 0; on COM1 the
@@ -211,6 +215,12 @@ Tool-specific notes
   0`. Ctrl+C cancels a running `.exe` job with exit code 130. The Terminal
   runs every submitted command on a kernel worker task (`src/cmd/job.rs`),
   so the desktop stays responsive during long commands and PE output.
+  Bare `.exe` names and `run`/`start`/`call` forward arguments; `run_pe`
+  builds `"<absolute module path>" <args...>` into the command-line page at
+  `0x70001000`. Programs that read stdin from a live Terminal block
+  line-by-line (`ReadFile(stdin)`/`ReadConsoleA`), while `< file` and pipes
+  feed a buffered byte source that ends with EOF; Ctrl+C cancels a live
+  stdin wait with exit code 130.
 - **Interactive shell and batch quirks** - each submitted command line is
   expanded (`%VAR%`) when it executes; inside written batch files use
   `%%errorlevel%%` / `%%1` when the batch file itself must expand them at
@@ -221,12 +231,14 @@ Tool-specific notes
   `shift`, `setlocal`/`endlocal`, `pause`, `exit /b` and `%ERRORLEVEL%`
   work; `exit /b` inside a called label returns to the caller with its
   code in `ERRORLEVEL` rather than ending the whole batch.
-- **RAMFS resets on reboot** - v0.4.0's filesystem is hierarchical but
+- **RAMFS resets on reboot** - the v0.4.x filesystem is hierarchical but
   still in-memory (seeded `/home/admin` with `Documents/welcome.txt`,
   `readme.txt`, `notes.txt`, `hello.exe`; `/etc/motd`, `/tmp`, `/bin`).
-  Shell edits, created folders/files and Notepad saves are lost on reset.
-  The desktop panel clock, `date`, `time` and file timestamps come from the
-  polled CMOS RTC (`src/rtc.rs`); there is no timezone or NTP.
+  Shell edits, created folders/files, Notepad saves and files written by
+  PE programs through the Win32 file APIs are lost on reset (the volume is
+  16 MiB). The desktop panel clock, `date`, `time` and file timestamps come
+  from the polled CMOS RTC (`src/rtc.rs`); there is no timezone or NTP, so
+  `GetSystemTime`/`GetLocalTime` return the same RTC reading.
 - Ring-3 faults log `[xdos] user process fault (pid N, task 'pe-exe'):
   <reason> at rip 0x...` on COM1 and return exit code 139 to the shell;
   the kernel and desktop keep running. Kernel-mode faults remain panics.
@@ -261,7 +273,7 @@ Problems after upgrading
   16/24/32 bpp direct RGB, the kernel falls back to the text-mode shell;
   adjust `gfxmode` in `grub.cfg` or the VM's video settings.
 - **VirtualBox** - verified with VirtualBox 7.2.14 r174565 on the release
-  v0.4.0 ISO. Create a fresh 64-bit VM (`--ostype Other_64`) with
+  v0.4.1 ISO. Create a fresh 64-bit VM (`--ostype Other_64`) with
   `--x86-pae=on --x86-long-mode=on`, 1024 MB RAM, 42 MB VRAM, VBoxVGA
   graphics and the default PS/2 mouse, attach the ISO as an optical drive,
   and optionally route COM1 to a file. An old DOS-type VM (32 MB RAM, PAE
@@ -277,20 +289,36 @@ Problems after upgrading
 - **`.exe` files fail to load or trap** - the loader accepts PE32+ (AMD64)
   console (CUI) images with `SizeOfImage` <= 1 GiB, <= 128 MiB of mapped
   bytes and <= 96 sections. Imports must be by name (no ordinals) from
-  `KERNEL32.DLL` only, limited to `GetStdHandle`, `WriteFile`,
-  `ExitProcess`, `GetProcessHeap`, `HeapAlloc`, `HeapFree`, `VirtualAlloc`
-  and `VirtualFree` (v0.4.0; v0.4.1 extends this set). The preferred base is kept when it is page-aligned,
-  >= 4 GiB, and does not collide with the stack, API thunk page or process
-  heap; otherwise the image is relocated to `0x140000000` using base
-  relocations `ABS`/`HIGH`/`LOW`/`HIGHLOW`/`DIR64` (up to 1,000,000
-  fixups), and relocation-stripped images fail with `RelocationRequired`.
-  Non-console subsystems, other DLLs/imports, ordinals, malformed headers,
-  oversized images and bad relocations are reported in the Terminal. Real
-  Windows applications (Chrome, VS Code, etc.) need threads/TLS/SEH, a DLL
-  loader, far more Win32/NT APIs, file I/O, networking and a GUI toolkit,
-  and are not supported; use the built-in Files app for file management.
-  Also remember there is no disk driver, so extra `.exe` files must be
-  embedded in ramfs.
+  `KERNEL32.DLL` only, limited to the 50 functions listed in `WIN_APIS`
+  (`src/pe.rs`) and in [`RELEASE.md`](../../RELEASE.md): console output/input
+  (`WriteConsoleA/W`, `ReadConsoleA`, stdin `ReadFile`, console modes,
+  `GetConsoleScreenBufferInfo`, `SetConsoleTextAttribute`), startup and
+  process (`GetCommandLineA/W`, `GetStartupInfoA/W`,
+  `GetCurrentProcessId`/`GetCurrentThreadId`, `GetModuleFileNameA`,
+  `ExitProcess`), environment/cwd (`Get/SetEnvironmentVariableA/W`,
+  `Get/SetCurrentDirectoryA/W`), memory (`GetProcessHeap`, `HeapAlloc`,
+  `HeapFree`, `VirtualAlloc`, `VirtualFree`), files/directories
+  (`CreateFileA/W`, `ReadFile`, `WriteFile`, `SetFilePointer`,
+  `GetFileSize`, `CloseHandle`, `GetFileAttributesA`, `DeleteFileA`,
+  `CreateDirectoryA`), search (`FindFirstFileA`/`FindNextFileA`/
+  `FindClose`) and errors/clock (`GetLastError`/`SetLastError`,
+  `GetTickCount`/`GetTickCount64`, `QueryPerformanceCounter`, `Sleep`,
+  `GetSystemTime`/`GetLocalTime`). The preferred base is kept when it is
+  page-aligned, >= 4 GiB, and does not collide with the stack, API thunk/
+  command-line pages or process heap; otherwise the image is relocated to
+  `0x140000000` using base relocations
+  `ABS`/`HIGH`/`LOW`/`HIGHLOW`/`DIR64` (up to 1,000,000 fixups), and
+  relocation-stripped images fail with `RelocationRequired`. Non-console
+  subsystems, other DLLs/imports, ordinals, malformed headers, oversized
+  images and bad relocations are reported in the Terminal. File APIs work
+  over the in-memory ramfs only (16 MiB, lost on reboot); there are no
+  wide delete/attributes/find/mkdir variants, move/copy, directory handles,
+  file times or locking. Real Windows applications (Chrome, VS Code, etc.)
+  need threads/TLS/SEH, a DLL loader, far more Win32/NT APIs, networking
+  and a GUI toolkit, and are not supported; use the built-in Files app or
+  the Terminal/PE file APIs for file management. Also remember there is no
+  disk driver, so extra `.exe` files must be embedded in ramfs (the six
+  v0.4.1 fixtures are built only into `-TestFixtures` dev ISOs).
 - **Boot stalls at "3 tasks spawned"** - this was a handoff race in
   `scheduler::start` (timer interrupts were enabled while publishing the
   first task). 0.3.0 masks interrupts before that section and keeps them

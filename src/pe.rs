@@ -15,10 +15,22 @@
 //! * maps a user executable stub page containing Win64 -> Xdos syscall
 //!   thunks and patches the import address table (IAT).
 //!
-//! Supported `KERNEL32.DLL` imports: `GetStdHandle`, `WriteFile`,
-//! `ExitProcess`, `GetProcessHeap`, `HeapAlloc`, `HeapFree`,
-//! `VirtualAlloc`, `VirtualFree`. Dynamic DLL loading, TLS, SEH and the
-//! rest of Win32 are not supported.
+//! Supported `KERNEL32.DLL` imports (v0.4.1): the original console/heap
+//! set (`GetStdHandle`, `WriteFile`, `ExitProcess`, `GetProcessHeap`,
+//! `HeapAlloc`, `HeapFree`, `VirtualAlloc`, `VirtualFree`) plus console
+//! I/O/mode/attribute (`WriteConsoleA/W`, `ReadFile`, `ReadConsoleA`,
+//! `GetConsoleMode`, `SetConsoleMode`, `GetConsoleScreenBufferInfo`,
+//! `SetConsoleTextAttribute`), process environment/paths/command line
+//! (`GetCommandLineA/W`, `Get/SetEnvironmentVariableA/W`,
+//! `Get/SetCurrentDirectoryA/W`, `GetModuleFileNameA`,
+//! `GetStartupInfoA/W`, `GetCurrentProcessId`, `GetCurrentThreadId`),
+//! files (`CreateFileA/W`, `SetFilePointer`, `GetFileSize`,
+//! `CloseHandle`, `GetFileAttributesA`, `DeleteFileA`,
+//! `CreateDirectoryA`, `FindFirstFileA`, `FindNextFileA`, `FindClose`),
+//! errors, time and sleeping (`GetLastError`, `SetLastError`,
+//! `GetTickCount`, `GetTickCount64`, `QueryPerformanceCounter`, `Sleep`,
+//! `GetSystemTime`, `GetLocalTime`). Dynamic DLL loading, TLS, SEH and
+//! the rest of Win32 are not supported.
 
 use crate::address_space::AddressSpace;
 use crate::memory::{MapError, PAGE_SIZE};
@@ -51,133 +63,176 @@ const USER_HEAP_LIMIT: u64 = 0x0000_0000_C000_0000;
 /// identity map), below the 2 GiB stack top.
 pub const STUB_BASE: u64 = 0x0000_0000_7000_0000;
 
+/// Per-process Win32 command-line page, right after the stub page.
+/// `GetCommandLineA` returns `CMDLINE_A`; `GetCommandLineW` returns
+/// `CMDLINE_W`. Each half is 2 KiB (ANSI bytes / UTF-16 code units).
+pub const CMDLINE_BASE: u64 = STUB_BASE + PAGE_SIZE;
+pub const CMDLINE_A: u64 = CMDLINE_BASE;
+pub const CMDLINE_W: u64 = CMDLINE_BASE + 0x800;
+
 // The stub immediates below must match syscall::SYS_WIN_*.
 
-/// Win64 ABI thunk -> Xdos syscall register mapping.
+/// Spacing between stubs in the stub page. 48 bytes leaves room for two
+/// stack-argument loads, RDI/RSI save/restore and the longest stub.
+const STUB_STRIDE: usize = 48;
+
+/// Build a Win64 ABI -> Xdos syscall thunk.
 ///
-/// GetStdHandle(HANDLE nStdHandle in RCX) -> rdi=RCX, rax=0x100.
-const STUB_GETSTDHANDLE: &[u8] = &[
-    0x48, 0x89, 0xCF, // mov rdi, rcx
-    0xB8, 0x00, 0x01, 0x00, 0x00, // mov eax, 0x100
-    0x0F, 0x05, // syscall
-    0xC3, // ret
-];
-
-/// WriteFile(hFile=RCX, lpBuffer=RDX, nBytes=R8, lpWritten=R9)
-///          -> rdi=RCX, rsi=RDX, rdx=R8, r10=R9, rax=0x101.
-const STUB_WRITEFILE: &[u8] = &[
-    0x48, 0x89, 0xCF, // mov rdi, rcx
-    0x48, 0x89, 0xD6, // mov rsi, rdx
-    0x4C, 0x89, 0xC2, // mov rdx, r8
-    0x4D, 0x89, 0xCA, // mov r10, r9
-    0xB8, 0x01, 0x01, 0x00, 0x00, // mov eax, 0x101
-    0x0F, 0x05, // syscall
-    0xC3, // ret
-];
-
-/// ExitProcess(UINT uExitCode in RCX) -> rdi=RCX, rax=0x102.
-/// The syscall never returns; `jmp $` is a safety net.
-const STUB_EXITPROCESS: &[u8] = &[
-    0x48, 0x89, 0xCF, // mov rdi, rcx
-    0xB8, 0x02, 0x01, 0x00, 0x00, // mov eax, 0x102
-    0x0F, 0x05, // syscall
-    0xEB, 0xFE, // jmp $
-];
-
-/// GetProcessHeap() -> rax=0x103.
-const STUB_GETPROCESSHEAP: &[u8] = &[
-    0xB8, 0x03, 0x01, 0x00, 0x00, // mov eax, 0x103
-    0x0F, 0x05, // syscall
-    0xC3, // ret
-];
-
-/// HeapAlloc(hHeap=RCX, dwFlags=RDX, dwBytes=R8)
-///          -> rdi=RCX, rsi=RDX, rdx=R8, rax=0x104.
-const STUB_HEAPALLOC: &[u8] = &[
-    0x48, 0x89, 0xCF, // mov rdi, rcx
-    0x48, 0x89, 0xD6, // mov rsi, rdx
-    0x4C, 0x89, 0xC2, // mov rdx, r8
-    0xB8, 0x04, 0x01, 0x00, 0x00, // mov eax, 0x104
-    0x0F, 0x05, // syscall
-    0xC3, // ret
-];
-
-/// HeapFree(hHeap=RCX, dwFlags=RDX, lpMem=R8)
-///          -> rdi=RCX, rsi=RDX, rdx=R8, rax=0x105.
-const STUB_HEAPFREE: &[u8] = &[
-    0x48, 0x89, 0xCF, // mov rdi, rcx
-    0x48, 0x89, 0xD6, // mov rsi, rdx
-    0x4C, 0x89, 0xC2, // mov rdx, r8
-    0xB8, 0x05, 0x01, 0x00, 0x00, // mov eax, 0x105
-    0x0F, 0x05, // syscall
-    0xC3, // ret
-];
-
-/// VirtualAlloc(lpAddress=RCX, dwSize=RDX, flType=R8, flProtect=R9)
-///              -> rdi=RCX, rsi=RDX, rdx=R8, r10=R9, rax=0x106.
-const STUB_VIRTUALALLOC: &[u8] = &[
-    0x48, 0x89, 0xCF, // mov rdi, rcx
-    0x48, 0x89, 0xD6, // mov rsi, rdx
-    0x4C, 0x89, 0xC2, // mov rdx, r8
-    0x4D, 0x89, 0xCA, // mov r10, r9
-    0xB8, 0x06, 0x01, 0x00, 0x00, // mov eax, 0x106
-    0x0F, 0x05, // syscall
-    0xC3, // ret
-];
-
-/// VirtualFree(lpAddress=RCX, dwSize=RDX, dwFreeType=R8)
-///             -> rdi=RCX, rsi=RDX, rdx=R8, rax=0x107.
-const STUB_VIRTUALFREE: &[u8] = &[
-    0x48, 0x89, 0xCF, // mov rdi, rcx
-    0x48, 0x89, 0xD6, // mov rsi, rdx
-    0x4C, 0x89, 0xC2, // mov rdx, r8
-    0xB8, 0x07, 0x01, 0x00, 0x00, // mov eax, 0x107
-    0x0F, 0x05, // syscall
-    0xC3, // ret
-];
+/// Win64 integer argument registers are RCX, RDX, R8, R9, then stack
+/// slots `[rsp+0x28]` and `[rsp+0x30]`. The Xdos syscall convention takes
+/// up to six arguments in RDI, RSI, RDX, R10, R8, R9. RDI and RSI are
+/// non-volatile in the Win64 ABI, so the thunk pushes and restores them;
+/// RCX/RDX/R8/R9/R10/R11/RAX are all volatile under Win64. The 7th
+/// Win32 argument (only `CreateFileA/W`'s template handle) is ignored.
+const fn make_stub(syscall: u32, nargs: u8, exits: bool) -> [u8; STUB_STRIDE] {
+    let mut b = [0x90u8; STUB_STRIDE];
+    let mut i = 0usize;
+    // Stack arguments (5th/6th) are read before pushing rdi/rsi changes
+    // rsp. They are parked in r11/rax so that the incoming r8/r9 (args
+    // 3/4) can be copied to rdx/r10 before r8/r9 are overwritten.
+    if nargs >= 5 {
+        // mov r11, [rsp+0x28]
+        b[i] = 0x4C;
+        b[i + 1] = 0x8B;
+        b[i + 2] = 0x5C;
+        b[i + 3] = 0x24;
+        b[i + 4] = 0x28;
+        i += 5;
+    }
+    if nargs >= 6 {
+        // mov rax, [rsp+0x30]
+        b[i] = 0x48;
+        b[i + 1] = 0x8B;
+        b[i + 2] = 0x44;
+        b[i + 3] = 0x24;
+        b[i + 4] = 0x30;
+        i += 5;
+    }
+    if !exits {
+        b[i] = 0x57; // push rdi
+        b[i + 1] = 0x56; // push rsi
+        i += 2;
+    }
+    if nargs >= 1 {
+        // mov rdi, rcx
+        b[i] = 0x48;
+        b[i + 1] = 0x89;
+        b[i + 2] = 0xCF;
+        i += 3;
+    }
+    if nargs >= 2 {
+        // mov rsi, rdx
+        b[i] = 0x48;
+        b[i + 1] = 0x89;
+        b[i + 2] = 0xD6;
+        i += 3;
+    }
+    if nargs >= 3 {
+        // mov rdx, r8
+        b[i] = 0x4C;
+        b[i + 1] = 0x89;
+        b[i + 2] = 0xC2;
+        i += 3;
+    }
+    if nargs >= 4 {
+        // mov r10, r9
+        b[i] = 0x4D;
+        b[i + 1] = 0x89;
+        b[i + 2] = 0xCA;
+        i += 3;
+    }
+    if nargs >= 5 {
+        // mov r8, r11
+        b[i] = 0x4D;
+        b[i + 1] = 0x89;
+        b[i + 2] = 0xD8;
+        i += 3;
+    }
+    if nargs >= 6 {
+        // mov r9, rax
+        b[i] = 0x49;
+        b[i + 1] = 0x89;
+        b[i + 2] = 0xC1;
+        i += 3;
+    }
+    // mov eax, syscall
+    b[i] = 0xB8;
+    b[i + 1] = (syscall & 0xFF) as u8;
+    b[i + 2] = ((syscall >> 8) & 0xFF) as u8;
+    b[i + 3] = 0;
+    b[i + 4] = 0;
+    i += 5;
+    b[i] = 0x0F; // syscall
+    b[i + 1] = 0x05;
+    i += 2;
+    if exits {
+        b[i] = 0xEB; // jmp $
+        b[i + 1] = 0xFE;
+    } else {
+        b[i] = 0x5E; // pop rsi
+        b[i + 1] = 0x5F; // pop rdi
+        b[i + 2] = 0xC3; // ret
+    }
+    b
+}
 
 struct WinApi {
     name: &'static [u8],
-    stub: &'static [u8],
+    stub: [u8; STUB_STRIDE],
 }
 
-const WIN_APIS: [WinApi; 8] = [
-    WinApi {
-        name: b"GetStdHandle",
-        stub: STUB_GETSTDHANDLE,
-    },
-    WinApi {
-        name: b"WriteFile",
-        stub: STUB_WRITEFILE,
-    },
-    WinApi {
-        name: b"ExitProcess",
-        stub: STUB_EXITPROCESS,
-    },
-    WinApi {
-        name: b"GetProcessHeap",
-        stub: STUB_GETPROCESSHEAP,
-    },
-    WinApi {
-        name: b"HeapAlloc",
-        stub: STUB_HEAPALLOC,
-    },
-    WinApi {
-        name: b"HeapFree",
-        stub: STUB_HEAPFREE,
-    },
-    WinApi {
-        name: b"VirtualAlloc",
-        stub: STUB_VIRTUALALLOC,
-    },
-    WinApi {
-        name: b"VirtualFree",
-        stub: STUB_VIRTUALFREE,
-    },
+const WIN_APIS: [WinApi; 50] = [
+    WinApi { name: b"GetStdHandle", stub: make_stub(0x100, 1, false) },
+    WinApi { name: b"WriteFile", stub: make_stub(0x101, 4, false) },
+    WinApi { name: b"ExitProcess", stub: make_stub(0x102, 1, true) },
+    WinApi { name: b"GetProcessHeap", stub: make_stub(0x103, 0, false) },
+    WinApi { name: b"HeapAlloc", stub: make_stub(0x104, 3, false) },
+    WinApi { name: b"HeapFree", stub: make_stub(0x105, 3, false) },
+    WinApi { name: b"VirtualAlloc", stub: make_stub(0x106, 4, false) },
+    WinApi { name: b"VirtualFree", stub: make_stub(0x107, 3, false) },
+    WinApi { name: b"WriteConsoleA", stub: make_stub(0x108, 5, false) },
+    WinApi { name: b"WriteConsoleW", stub: make_stub(0x109, 5, false) },
+    WinApi { name: b"ReadFile", stub: make_stub(0x10A, 5, false) },
+    WinApi { name: b"ReadConsoleA", stub: make_stub(0x10B, 5, false) },
+    WinApi { name: b"GetConsoleMode", stub: make_stub(0x10C, 2, false) },
+    WinApi { name: b"SetConsoleMode", stub: make_stub(0x10D, 2, false) },
+    WinApi { name: b"GetConsoleScreenBufferInfo", stub: make_stub(0x10E, 2, false) },
+    WinApi { name: b"SetConsoleTextAttribute", stub: make_stub(0x10F, 2, false) },
+    WinApi { name: b"GetCommandLineA", stub: make_stub(0x110, 0, false) },
+    WinApi { name: b"GetCommandLineW", stub: make_stub(0x111, 0, false) },
+    WinApi { name: b"GetEnvironmentVariableA", stub: make_stub(0x112, 3, false) },
+    WinApi { name: b"GetEnvironmentVariableW", stub: make_stub(0x113, 3, false) },
+    WinApi { name: b"SetEnvironmentVariableA", stub: make_stub(0x114, 2, false) },
+    WinApi { name: b"SetEnvironmentVariableW", stub: make_stub(0x115, 2, false) },
+    WinApi { name: b"GetCurrentDirectoryA", stub: make_stub(0x116, 2, false) },
+    WinApi { name: b"GetCurrentDirectoryW", stub: make_stub(0x117, 2, false) },
+    WinApi { name: b"SetCurrentDirectoryA", stub: make_stub(0x118, 1, false) },
+    WinApi { name: b"SetCurrentDirectoryW", stub: make_stub(0x119, 1, false) },
+    WinApi { name: b"GetModuleFileNameA", stub: make_stub(0x11A, 3, false) },
+    WinApi { name: b"GetStartupInfoA", stub: make_stub(0x11B, 1, false) },
+    WinApi { name: b"GetStartupInfoW", stub: make_stub(0x11C, 1, false) },
+    WinApi { name: b"GetCurrentProcessId", stub: make_stub(0x11D, 0, false) },
+    WinApi { name: b"GetCurrentThreadId", stub: make_stub(0x11E, 0, false) },
+    WinApi { name: b"CreateFileA", stub: make_stub(0x11F, 6, false) },
+    WinApi { name: b"CreateFileW", stub: make_stub(0x120, 6, false) },
+    WinApi { name: b"SetFilePointer", stub: make_stub(0x121, 4, false) },
+    WinApi { name: b"GetFileSize", stub: make_stub(0x122, 2, false) },
+    WinApi { name: b"CloseHandle", stub: make_stub(0x123, 1, false) },
+    WinApi { name: b"GetFileAttributesA", stub: make_stub(0x124, 1, false) },
+    WinApi { name: b"DeleteFileA", stub: make_stub(0x125, 1, false) },
+    WinApi { name: b"CreateDirectoryA", stub: make_stub(0x126, 2, false) },
+    WinApi { name: b"FindFirstFileA", stub: make_stub(0x127, 2, false) },
+    WinApi { name: b"FindNextFileA", stub: make_stub(0x128, 2, false) },
+    WinApi { name: b"FindClose", stub: make_stub(0x129, 1, false) },
+    WinApi { name: b"GetLastError", stub: make_stub(0x12A, 0, false) },
+    WinApi { name: b"SetLastError", stub: make_stub(0x12B, 1, false) },
+    WinApi { name: b"GetTickCount", stub: make_stub(0x12C, 0, false) },
+    WinApi { name: b"GetTickCount64", stub: make_stub(0x12D, 0, false) },
+    WinApi { name: b"QueryPerformanceCounter", stub: make_stub(0x12E, 1, false) },
+    WinApi { name: b"Sleep", stub: make_stub(0x12F, 1, false) },
+    WinApi { name: b"GetSystemTime", stub: make_stub(0x130, 1, false) },
+    WinApi { name: b"GetLocalTime", stub: make_stub(0x131, 1, false) },
 ];
-
-/// Spacing between stubs in the stub page.
-const STUB_STRIDE: u64 = 32;
 
 #[derive(Debug)]
 pub enum PeError {
@@ -245,7 +300,7 @@ impl core::fmt::Display for PeError {
             }
             PeError::UnsupportedImport => write!(
                 f,
-                "unsupported import (GetStdHandle, WriteFile, ExitProcess, GetProcessHeap, HeapAlloc, HeapFree, VirtualAlloc, VirtualFree)"
+                "unsupported import (not in the supported KERNEL32.DLL console/file API set)"
             ),
             PeError::UnsupportedOrdinal => write!(f, "ordinal imports are not supported"),
             PeError::OutOfMemory => write!(f, "out of physical memory"),
@@ -556,7 +611,7 @@ fn image_range_collides(start: u64, end: u64) -> bool {
     let overlaps = |lo: u64, hi: u64| start < hi && lo < end;
     let stack_lo = crate::address_space::USER_STACK_TOP - crate::address_space::USER_STACK_SIZE;
     overlaps(stack_lo, crate::address_space::USER_STACK_TOP)
-        || overlaps(STUB_BASE, STUB_BASE + PAGE_SIZE)
+        || overlaps(STUB_BASE, STUB_BASE + 2 * PAGE_SIZE)
         || overlaps(USER_HEAP_BASE, USER_HEAP_LIMIT)
 }
 
@@ -697,7 +752,7 @@ fn apply_relocations(
 fn map_stub_page(aspace: &mut AddressSpace) -> Result<(), PeError> {
     aspace.alloc_user_page(STUB_BASE, true)?;
     for (i, api) in WIN_APIS.iter().enumerate() {
-        aspace.write_bytes(STUB_BASE + i as u64 * STUB_STRIDE, api.stub);
+        aspace.write_bytes(STUB_BASE + (i * STUB_STRIDE) as u64, &api.stub);
     }
     Ok(())
 }
@@ -705,7 +760,7 @@ fn map_stub_page(aspace: &mut AddressSpace) -> Result<(), PeError> {
 fn api_stub(name: &[u8]) -> Option<u64> {
     for (i, api) in WIN_APIS.iter().enumerate() {
         if name == api.name {
-            return Some(STUB_BASE + i as u64 * STUB_STRIDE);
+            return Some(STUB_BASE + (i * STUB_STRIDE) as u64);
         }
     }
     None

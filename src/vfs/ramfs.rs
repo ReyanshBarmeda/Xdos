@@ -16,14 +16,27 @@ static MEMAPI_EXE: &[u8] = include_bytes!("../../assets/exe/memapi.exe");
 static CRASH_EXE: &[u8] = include_bytes!("../../assets/exe/crash.exe");
 #[cfg(feature = "test-fixtures")]
 static SPIN_EXE: &[u8] = include_bytes!("../../assets/exe/spin.exe");
+#[cfg(feature = "test-fixtures")]
+static CONSOLE_EXE: &[u8] = include_bytes!("../../assets/exe/console.exe");
+#[cfg(feature = "test-fixtures")]
+static STDIN_EXE: &[u8] = include_bytes!("../../assets/exe/stdin.exe");
+#[cfg(feature = "test-fixtures")]
+static ENVCWD_EXE: &[u8] = include_bytes!("../../assets/exe/envcwd.exe");
+#[cfg(feature = "test-fixtures")]
+static FILEAPI_EXE: &[u8] = include_bytes!("../../assets/exe/fileapi.exe");
+#[cfg(feature = "test-fixtures")]
+static FIND_EXE: &[u8] = include_bytes!("../../assets/exe/find.exe");
+#[cfg(feature = "test-fixtures")]
+static CLOCK_EXE: &[u8] = include_bytes!("../../assets/exe/clock.exe");
 
 const README: &str = "\
-Welcome to Xdos 0.4.0!
+Welcome to Xdos 0.4.1!
 
 Xdos is an independent x86_64 operating system written from scratch in
-Rust (no_std). This release ships a new Terminal with a Windows-style
-dark console, scrollback, selection and copy/paste, plus an in-memory
-filesystem with folders and a cmd.exe-style command shell.
+Rust (no_std). This release brings real Win32 console and file APIs to
+PE32+ programs: stdin/stdout, environment variables, current directory,
+file and folder management and basic wildcard search, inside the
+Windows-style dark Terminal and in-memory cmd.exe-style shell.
 
 Things to try in Terminal:
     help              list the built-in commands
@@ -52,7 +65,7 @@ This folder is stored in the in-memory filesystem (ramfs).
 ";
 
 const MOTD: &str = "\
-Xdos 0.4.0
+Xdos 0.4.1
 Welcome to the Xdos desktop.
 Try the new Terminal: help, dir, tree, type readme.txt, hello.exe
 ";
@@ -83,5 +96,11 @@ pub fn seed(vfs: &mut Vfs) {
         let _ = vfs.write_file("/home/admin/memapi.exe", MEMAPI_EXE);
         let _ = vfs.write_file("/home/admin/crash.exe", CRASH_EXE);
         let _ = vfs.write_file("/home/admin/spin.exe", SPIN_EXE);
+        let _ = vfs.write_file("/home/admin/console.exe", CONSOLE_EXE);
+        let _ = vfs.write_file("/home/admin/stdin.exe", STDIN_EXE);
+        let _ = vfs.write_file("/home/admin/envcwd.exe", ENVCWD_EXE);
+        let _ = vfs.write_file("/home/admin/fileapi.exe", FILEAPI_EXE);
+        let _ = vfs.write_file("/home/admin/find.exe", FIND_EXE);
+        let _ = vfs.write_file("/home/admin/clock.exe", CLOCK_EXE);
     }
 }

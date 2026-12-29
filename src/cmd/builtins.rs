@@ -1512,7 +1512,7 @@ fn cmd_start(session: &mut ShellSession, io: &mut Io, args: &[String]) -> i32 {
     }
     if let Some((path, kind)) = exec::find_executable(session, target) {
         let code = match kind {
-            exec::ExecKind::Pe => exec::run_pe(session, io, &path),
+            exec::ExecKind::Pe => exec::run_pe(session, io, &path, &pos[1..]),
             exec::ExecKind::Batch => super::run_batch_file(session, io, &path, &pos[1..]),
         };
         return code;
@@ -1677,7 +1677,7 @@ fn cmd_run(session: &mut ShellSession, io: &mut Io, args: &[String]) -> i32 {
     let rest: Vec<String> = args[1..].to_vec();
     if let Some((path, kind)) = exec::find_executable(session, &target) {
         return match kind {
-            exec::ExecKind::Pe => exec::run_pe(session, io, &path),
+            exec::ExecKind::Pe => exec::run_pe(session, io, &path, &rest),
             exec::ExecKind::Batch => super::run_batch_file(session, io, &path, &rest),
         };
     }
@@ -2270,7 +2270,7 @@ fn cmd_call(session: &mut ShellSession, io: &mut Io, args: &[String]) -> i32 {
             let cargs: Vec<String> = args[1..].to_vec();
             return match kind {
                 exec::ExecKind::Batch => super::run_batch_file(session, io, &path, &cargs),
-                exec::ExecKind::Pe => exec::run_pe(session, io, &path),
+                exec::ExecKind::Pe => exec::run_pe(session, io, &path, &cargs),
             };
         }
         // Calling a batch file by explicit path even without an extension

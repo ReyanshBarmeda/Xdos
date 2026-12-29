@@ -303,7 +303,7 @@ fn run_stage(session: &mut ShellSession, io: &mut Io, words: &[Word]) -> i32 {
 
     if let Some((path, kind)) = find_executable(session, &cmd) {
         let code = match kind {
-            ExecKind::Pe => run_pe(session, io, &path),
+            ExecKind::Pe => run_pe(session, io, &path, &display),
             ExecKind::Batch => {
                 // Batch arguments keep their original quotes so `%1` and
                 // `%~1` behave like cmd.exe.
@@ -397,7 +397,7 @@ pub fn run_resolved(session: &mut ShellSession, io: &mut Io, path: &str, args: &
     if lower.ends_with(".bat") || lower.ends_with(".cmd") {
         super::run_batch_file(session, io, path, args)
     } else if lower.ends_with(".exe") {
-        run_pe(session, io, path)
+        run_pe(session, io, path, args)
     } else {
         io.err_line(&format!("'{}' is not recognized as an executable file.", path));
         io.exit_code = 1;
@@ -408,7 +408,7 @@ pub fn run_resolved(session: &mut ShellSession, io: &mut Io, path: &str, args: &
 /// Run a PE32+ program, streaming its stdout/stderr live into `io.out` /
 /// `io.err`. Stops early (exit code 130) when the job is cancelled and
 /// kills the user process.
-pub fn run_pe(session: &mut ShellSession, io: &mut Io, path: &str) -> i32 {
+pub fn run_pe(session: &mut ShellSession, io: &mut Io, path: &str, args: &[String]) -> i32 {
     let abs = session.resolve(path);
     let image = match vfs::stat(&abs) {
         None => {
@@ -431,7 +431,18 @@ pub fn run_pe(session: &mut ShellSession, io: &mut Io, path: &str) -> i32 {
         },
     };
 
+    // Raw command line for GetCommandLineA/W: quoted module path followed
+    // by each argument as the user typed it.
+    let mut cmdline = String::from("\"");
+    cmdline.push_str(&abs);
+    cmdline.push('"');
+    for a in args {
+        cmdline.push(' ');
+        cmdline.push_str(a);
+    }
+
     crate::win32::reset();
+    crate::win32::set_live_console(io.out.job().is_some());
     let out_adapter: Arc<dyn ConsoleSink> = Arc::new(SinkAdapter(io.out.clone()));
     crate::win32::attach_stdout_sink(Some(out_adapter.clone()));
     if io.err.same_as(&io.out) {
@@ -446,13 +457,21 @@ pub fn run_pe(session: &mut ShellSession, io: &mut Io, path: &str) -> i32 {
             crate::win32::set_stdin(data);
         }
     } else {
-        crate::win32::set_stdin(Vec::new());
+        // Live Terminal stdin: ReadFile/ReadConsoleA block until Enter.
+        crate::win32::set_stdin_live();
     }
 
-    let image = match crate::process::Process::spawn_pe("pe-exe", &image) {
+    let startup = crate::process::WinStartup {
+        module: abs.clone(),
+        cwd: session.cwd.clone(),
+        env: session.env.clone(),
+        text_attr: session.color_attr as u16,
+    };
+    let image = match crate::process::Process::spawn_pe("pe-exe", &image, &cmdline, startup) {
         Ok(info) => info,
         Err(e) => {
             crate::win32::detach_sinks();
+            crate::win32::set_live_console(false);
             io.err_line(&format!("cannot run {}: {}", abs, e));
             io.exit_code = 1;
             return 1;
@@ -482,7 +501,9 @@ pub fn run_pe(session: &mut ShellSession, io: &mut Io, path: &str) -> i32 {
     }
 
     let code = crate::win32::exit_code() as i32;
+    crate::win32::reset_attr_live();
     crate::win32::detach_sinks();
+    crate::win32::set_live_console(false);
     io.exit_code = code;
     code
 }

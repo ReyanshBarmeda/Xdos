@@ -26,6 +26,11 @@ static STDERR_SINK: Mutex<Option<Arc<dyn ConsoleSink>>> = Mutex::new(None);
 static STDERR_MERGED: AtomicBool = AtomicBool::new(false);
 static STDIN_DATA: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 static STDIN_POS: Mutex<usize> = Mutex::new(0);
+/// True when stdin is the live Terminal (blocking, line-buffered input)
+/// rather than a finite redirect/pipe buffer.
+static STDIN_LIVE: AtomicBool = AtomicBool::new(false);
+/// True when stdout is attached to a live Terminal rather than a buffer.
+static LIVE_CONSOLE: AtomicBool = AtomicBool::new(false);
 static DONE: AtomicBool = AtomicBool::new(true);
 static EXIT_CODE: AtomicI64 = AtomicI64::new(0);
 
@@ -37,6 +42,8 @@ pub fn reset() {
     STDOUT_SINK.lock().take();
     STDERR_SINK.lock().take();
     STDERR_MERGED.store(false, Ordering::Relaxed);
+    STDIN_LIVE.store(false, Ordering::Relaxed);
+    LIVE_CONSOLE.store(false, Ordering::Relaxed);
     STDIN_DATA.lock().clear();
     *STDIN_POS.lock() = 0;
     EXIT_CODE.store(0, Ordering::Relaxed);
@@ -62,8 +69,47 @@ pub fn set_stderr_merged(merged: bool) {
 }
 
 pub fn set_stdin(data: Vec<u8>) {
+    STDIN_LIVE.store(false, Ordering::Release);
     *STDIN_DATA.lock() = data;
     *STDIN_POS.lock() = 0;
+}
+
+/// Use the live Terminal as stdin: reads block until a line arrives.
+pub fn set_stdin_live() {
+    STDIN_DATA.lock().clear();
+    *STDIN_POS.lock() = 0;
+    STDIN_LIVE.store(true, Ordering::Release);
+}
+
+/// True when stdout is currently streaming to a live Terminal.
+pub fn is_live_console() -> bool {
+    LIVE_CONSOLE.load(Ordering::Relaxed)
+}
+
+pub fn set_live_console(live: bool) {
+    LIVE_CONSOLE.store(live, Ordering::Relaxed);
+}
+
+/// Emit the SGR sequence for a Windows console text attribute when the
+/// output is a live Terminal. Captured output is left untouched.
+pub fn write_attr_sgr(attr: u16) {
+    if !is_live_console() {
+        return;
+    }
+    let fg = (attr & 0x0f) as u8;
+    let bg = ((attr >> 4) & 0x0f) as u8;
+    let fg_code = if fg < 8 { 30 + fg } else { 90 + fg - 8 };
+    let bg_code = if bg < 8 { 40 + bg } else { 100 + bg - 8 };
+    let s = alloc::format!("\x1b[0;{};{}m", fg_code, bg_code);
+    write_stdout(s.as_bytes());
+}
+
+/// Reset the console text attributes on the live Terminal when a PE that
+/// may have called `SetConsoleTextAttribute` exits.
+pub fn reset_attr_live() {
+    if is_live_console() {
+        write_stdout(b"\x1b[0m");
+    }
 }
 
 /// Append bytes to the stdin queue (used to pump live Terminal input into
@@ -86,6 +132,69 @@ pub fn read_stdin(buf: &mut [u8]) -> usize {
     buf[..n].copy_from_slice(&data[*pos..*pos + n]);
     *pos += n;
     n
+}
+
+/// Read console input into `buf`.
+///
+/// Buffered stdin (a redirected file or pipe) returns up to `buf.len()`
+/// bytes immediately and 0 at EOF. Live Terminal stdin (`set_stdin_live`)
+/// blocks until a full line is available (or the buffer fills), returning
+/// one line at a time. Interrupts are re-enabled while waiting so the
+/// Terminal worker task can pump keystrokes into the queue; a Ctrl+C from
+/// the worker retires this task before it can resume.
+pub fn read_console_input(buf: &mut [u8]) -> usize {
+    if buf.is_empty() {
+        return 0;
+    }
+    loop {
+        let live = STDIN_LIVE.load(Ordering::Acquire);
+        let mut wait = false;
+        let mut take = 0usize;
+        {
+            let data = STDIN_DATA.lock();
+            let mut pos = STDIN_POS.lock();
+            let avail = data.len().saturating_sub(*pos);
+            if live {
+                if avail == 0 {
+                    wait = true;
+                } else if let Some(nl) = data[*pos..].iter().position(|&b| b == b'\n') {
+                    take = (nl + 1).min(buf.len()).min(avail);
+                } else if avail >= buf.len() {
+                    take = buf.len();
+                } else {
+                    wait = true;
+                }
+            } else {
+                take = avail.min(buf.len());
+            }
+            if !wait && take > 0 {
+                buf[..take].copy_from_slice(&data[*pos..*pos + take]);
+                *pos += take;
+            }
+        }
+        if !wait {
+            return take;
+        }
+        crate::cpu::enable_interrupts();
+        crate::cpu::hlt();
+    }
+}
+
+/// Append bytes written by the Win32 console APIs (handles 1/2) to COM1
+/// and the attached stdout/stderr destination.
+pub fn write_console_bytes(handle: u64, bytes: &[u8]) -> bool {
+    if handle != 1 && handle != 2 {
+        return false;
+    }
+    for &b in bytes {
+        crate::serial::write_byte(b);
+    }
+    if handle == 2 {
+        write_stderr(bytes);
+    } else {
+        write_stdout(bytes);
+    }
+    true
 }
 
 fn push_capped(buf: &mut Vec<u8>, bytes: &[u8]) {

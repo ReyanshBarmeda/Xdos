@@ -11,7 +11,7 @@ Boot sequence
 1. **GRUB2 boot menu** - `grub.cfg` plus the generated theme in
    `boot/grub/theme/` (1024x768 PNG background, 9-slice menu/selection/
    terminal-box pixmaps, countdown progress bar, `Unifont Regular 16` text).
-   The menu offers *Xdos OS 0.4.0 - Graphical Desktop*, *Reboot* and
+   The menu offers *Xdos OS 0.4.1 - Graphical Desktop*, *Reboot* and
    *Shut Down* and times out after 5 seconds. GRUB loads the kernel as a
    Multiboot2 image and supplies a 1024x768 linear framebuffer with the
    nearest colour depth the firmware supports (`depth = 0` in the header).
@@ -80,9 +80,9 @@ What works
 | PCI | `src/pci.rs` | 32-bit config-space scan and device list |
 | Filesystem | `src/vfs/` | Hierarchical in-memory ramfs v2: case-insensitive dirs, attributes, RTC timestamps, wildcards, 16 MiB volume stats, seeded `/home/admin` (`Documents/`, `readme.txt`, `notes.txt`, `hello.exe`), `/etc/motd`, `/tmp`, `/bin`; dev fixtures only with Cargo feature `test-fixtures` |
 | IPC | `src/ipc.rs` | 32-slot message queue |
-| Syscalls | `src/syscall.rs`, `boot/syscall_entry.S` | `syscall`/`sysret` entry with per-task kernel stack and full argument restore; core syscalls plus Win syscalls `0x100`-`0x107` |
-| PE32+ loader | `src/pe.rs` | Sparse AMD64 console `.exe` loader, base relocations, 8-import IAT patcher, user API thunk page |
-| Win64 shim | `src/win32.rs`, `src/process.rs` | Live stdout/stderr sinks for Terminal jobs or captured pipe/redirect buffers, stdin queue, exit status, process heap (`HeapAlloc`/`HeapFree`) and `VirtualAlloc`/`VirtualFree` state for the 8 `KERNEL32.DLL` functions |
+| Syscalls | `src/syscall.rs`, `boot/syscall_entry.S` | `syscall`/`sysret` entry with per-task kernel stack and full argument restore; core syscalls plus 50 Win syscalls `0x100`-`0x131` |
+| PE32+ loader | `src/pe.rs` | Sparse AMD64 console `.exe` loader, base relocations, 50-import IAT patcher, user API thunk page (`STUB_STRIDE = 48`, up to six Win64 arguments), per-process command-line page |
+| Win64 shim | `src/win32.rs`, `src/process.rs` | Live stdout/stderr sinks for Terminal jobs or captured pipe/redirect buffers, live stdin, exit status, per-process Win32 state (last error, cwd, module path, environment map, console modes/text attribute, file and find handles) plus process heap and `VirtualAlloc`/`VirtualFree` state for the 50 `KERNEL32.DLL` functions |
 | ELF / processes | `src/elf.rs`, `src/process.rs`, `src/address_space.rs` | Legacy ELF loader and per-process private page tables, 1 MiB stack and ring-3 launch |
 
 
@@ -194,7 +194,7 @@ text fallback in `src/shell.rs`:
   pause exit start date time vol whoami hostname systeminfo tasklist cmd`,
   `set`, `set /a` with compound assignments, `set /p`, plus Xdos aliases
   `ls cat run apps games mem sysinfo uname uptime ticks logo` and bare app
-  names. `ver` prints `Xdos [Version 0.4.0]`; `systeminfo`/`tasklist` report
+  names. `ver` prints `Xdos [Version 0.4.1]`; `systeminfo`/`tasklist` report
   VFS, memory, RTC and scheduler task state.
 - **batch (`mod.rs`)** - `@echo off`, `%0`-`%9`, `%*`, `%~` modifiers, `if
   [not] exist|defined|errorlevel|a==b` (with `/i` and `else (...)`), `for`,
@@ -217,7 +217,7 @@ Every app implements the `App` trait (`default_size`, `draw`, `on_key`,
 browses VFS v2 folders, previews files (showing `hello.exe` at 2,560 bytes)
 and supports creating folders/files; Notepad edits and saves
 `/home/admin/notes.txt` or new files; Calculator supports mouse and keyboard
-input; About shows version 0.4.0, display, RTC uptime/clock and memory
+input; About shows version 0.4.1, display, RTC uptime/clock and memory
 information. Snake, Pong, Tic-Tac-Toe and 2048 each run a small state machine
 in their `update`/key/mouse handlers and draw with `Canvas`.
 
@@ -239,17 +239,23 @@ one-pixel drop shadow so it stays visible over both dark and light areas.
 PE32+ `.exe` loader and ring-3 user mode
 ----------------------------------------
 
-The shell command `run <file.exe>` (or typing the `.exe` name directly)
-reads the file from ramfs, calls `win32::reset()` and `Process::spawn_pe`,
-and runs inside a Terminal command worker task. `win32` attaches live
-`ConsoleSink`s for stdout/stderr (forwarding to the Terminal job when
-unredirected, or to buffered sinks for pipes/redirection) and a stdin queue;
-the worker loops with `hlt`, pumping interactive input into the process,
+The shell command `run <file.exe>` (or typing the `.exe` name directly, or
+`start`/`call`) reads the file from ramfs and hands it to `run_pe`
+(`src/cmd/exec.rs`). `run_pe` builds the Win32 startup state from the
+shell's cwd, environment and forwarded arguments (`WinStartup`), attaches
+live `ConsoleSink`s for stdout/stderr (forwarding to the Terminal job when
+unredirected, or to buffered sinks for pipes/redirection), marks stdin as
+live for an interactive Terminal (or a buffered byte source for `<`/pipes),
+and runs inside a Terminal command worker task. The worker loops with `hlt`,
 checking `win32::done()` and job cancellation (Ctrl+C calls
-`scheduler::kill_user_process(pid)` and records exit code 130). The desktop
-and kernel tasks keep running and painting throughout; user tasks are
-timer-preempted too. `spawn_pe`, `reap_pending` and the scheduler teardown
-paths keep earlier dead processes freed.
+`scheduler::kill_user_process(pid)` and records exit code 130). Win32 input
+syscalls read the shared stdin queue: buffered sources return bytes then
+EOF; live Terminal input blocks with interrupts enabled and `hlt` until a
+newline (or full buffer) is available, one line per read, and Ctrl+C retires
+the process with exit code 130. The desktop and kernel tasks keep running
+and painting throughout; user tasks are timer-preempted too. `spawn_pe`,
+`reap_pending` and the scheduler teardown paths keep earlier dead processes
+freed, and process teardown closes its Win32 file and find handles.
 
 - **Address space (`src/address_space.rs`)**: `AddressSpace::new` allocates
   a fresh L4, copies the kernel's higher-half entries, allocates a private
@@ -288,14 +294,23 @@ paths keep earlier dead processes freed.
   load fails with `RelocationRequired`. The shell appends
   `, relocated from 0x... (N fixups)` to the PE metadata line.
 - **Imports and thunks**: only `KERNEL32.DLL` is accepted, and only
-  hint/name imports (ordinals are rejected) of the eight supported
-  functions: `GetStdHandle`, `WriteFile`, `ExitProcess`, `GetProcessHeap`,
-  `HeapAlloc`, `HeapFree`, `VirtualAlloc` and `VirtualFree` (up to 64
-  import descriptors, 256 imports per DLL). A user page at
-  `STUB_BASE = 0x70000000` holds 32-byte-spaced x86_64 thunks that marshal
-  Win64 arguments (`RCX`, `RDX`, `R8`, `R9`) into Xdos syscall registers
-  and issue `syscall`. The loader patches the image's IAT entries to point
-  at these stubs.
+  hint/name imports (ordinals are rejected) of the 50 supported functions
+  (up to 64 import descriptors, 256 imports per DLL). The exact list is in
+  [`RELEASE.md`](../../RELEASE.md) and in `WIN_APIS` (`src/pe.rs`). A user
+  page at `STUB_BASE = 0x70000000` holds 50 48-byte x86_64 thunks
+  (`STUB_STRIDE = 48`) that marshal up to six Win64 arguments into Xdos
+  syscall registers (`rax` = syscall number, `rdi`/`rsi`/`rdx`/`r10`/`r8`/
+  `r9` = args 1-6) and issue `syscall`: the 5th and 6th stack arguments
+  (`[rsp+0x28]`, `[rsp+0x30]` at function entry) are loaded into scratch
+  registers (`r11`, `rax`) before `rcx`/`rdx`/`r8`/`r9` are shifted through
+  `rdi`/`rsi`, so all argument registers are preserved across the call. The
+  loader patches the image's IAT entries to point at these stubs and maps a
+  second page at `CMDLINE_BASE = 0x70001000` for the per-process command
+  line (`GetCommandLineA` at `0x70001000`, `GetCommandLineW` at
+  `0x70001800`, each up to 2 KiB including the NUL). The fixed-region
+  collision check treats `[STUB_BASE, STUB_BASE + 2 * PAGE_SIZE)`
+  (`0x70000000`-`0x70002000`) as reserved. `run_pe` writes
+  `"<absolute module path>" <args...>` there before the process starts.
 - **Stack and entry**: a **1 MiB user stack** is mapped at
   `[0x7FF00000, 0x80000000)` (256 pages, top 2 GiB, above the kernel's
   1 GiB identity map). `entry_rsp = stack_top - 8`, giving the
@@ -343,13 +358,16 @@ paths keep earlier dead processes freed.
 - **Win syscalls (`src/syscall.rs`, `src/process.rs`)**:
   - `0x100 GetStdHandle(which)`: matches the low 32 bits of `-11` (stdout
     -> 1), `-10` (stderr -> 2), `-12` (stdin -> 0).
-  - `0x101 WriteFile(handle, buf, len, written_ptr)`: accepts handles 1/2,
-    validates `[buf, buf+len)` with `security::verify_user_buffer` (a real
-    page-table walk in `memory::user_range_ok`), caps len at 64 KiB, writes
-    bytes to COM1 and the active `win32` sink (live Terminal job output or a
+  - `0x101 WriteFile(handle, buf, len, written_ptr)`: for console handles
+    1/2 (and `WriteFile` to stdin fails), validates `[buf, buf+len)` with
+    `security::verify_user_buffer` (a real page-table walk in
+    `memory::user_range_ok`), caps len at 16 MiB, streams bytes in 16 KiB
+    chunks to COM1 and the active `win32` sink (live Terminal job output or a
     pipe/redirect capture buffer, each capped at 256/512 KiB), validates and
     stores the `u32` byte count through `written_ptr` when non-null, and
-    returns the count.
+    returns the count. For a file handle it writes at the current position
+    (zero-filling a gap past EOF, failing with `ERROR_DISK_FULL` past the
+    16 MiB volume) and advances the position.
   - `0x102 ExitProcess(code)` / `SYS_EXIT`: `win32::finish` records the
     exit code and sets the done flag, then `exit_current_user()` retires
     the task.
@@ -384,21 +402,107 @@ paths keep earlier dead processes freed.
     user pages while keeping the reservation; `MEM_RELEASE` requires
     `size == 0` and `addr` equal to a reservation base, then unmaps/frees
     its pages and removes the reservation.
+  - `0x108 WriteConsoleA(handle, buf, chars, written_ptr, reserved)` and
+    `0x109 WriteConsoleW(handle, buf, chars, written_ptr, reserved)`:
+    console-only output (handles 1/2) for the live sink; `A` caps at 1 MiB
+    bytes and streams 16 KiB chunks; `W` decodes up to 512 Ki UTF-16 code
+    units to UTF-8, streams in chunks, and writes the count in characters.
+    Both store the count through `written_ptr` when non-null and return 1
+    (0 with `ERROR_INVALID_HANDLE` for other handles).
+  - `0x10A ReadFile(handle, buf, len, read_ptr, overlapped)`,
+    `0x10B ReadConsoleA(handle, buf, len, read_ptr, reserved)`: handle 0
+    reads stdin (console handles 1/2 are invalid for reads; file handles read
+    from the current position and advance it, returning 0 bytes at EOF).
+    Console input is capped at 64 KiB per call; file reads are capped at the
+    16 MiB volume size; the destination range is validated in full. A live
+    Terminal stdin blocks under a lock-free wait loop
+    (`enable_interrupts(); hlt()`) until a newline or full buffer arrives,
+    returning one line per call; a redirected/pipe Buffer stdin returns
+    bytes and then 0 (EOF). Read-only/closed handles fail with
+    `ERROR_ACCESS_DENIED` (5) / `ERROR_INVALID_HANDLE` (6).
+  - `0x10C GetConsoleMode` / `0x10D SetConsoleMode`: per-process input and
+    output mode words (defaults `0x0007` / `0x0003`); console handles only.
+  - `0x10E GetConsoleScreenBufferInfo`: writes the 22-byte
+    `CONSOLE_SCREEN_BUFFER_INFO` (80x25 window, maximum 80x25, cursor at
+    0,0, current attribute). `0x10F SetConsoleTextAttribute`: stores the
+    per-process attribute and, only when stdout is a live Terminal, writes
+    an SGR foreground/background sequence; the shell resets the attribute on
+    process exit.
+  - `0x110 GetCommandLineA` / `0x111 GetCommandLineW`: pointers to the
+    per-process command line (`CMDLINE_A` / `CMDLINE_W`, 2 KiB each).
+    `0x112/0x113 GetEnvironmentVariableA/W` and `0x114/0x115
+    SetEnvironmentVariableA/W`: case-insensitive lookup in the process's
+    environment map (setting a NULL value deletes; missing lookup returns 0
+    with `ERROR_ENVVAR_NOT_FOUND` = 203 and reports the required size in the
+    buffer case). `0x116/0x117 GetCurrentDirectoryA/W` and `0x118/0x119
+    SetCurrentDirectoryA/W`: relative paths resolve against the process cwd;
+    getters return the required length including NUL when the buffer is too
+    small; setting requires an existing directory. `0x11A GetModuleFileNameA`:
+    copies the full ramfs path, truncating to `nSize - 1` plus NUL and
+    setting `ERROR_INSUFFICIENT_BUFFER` (122) on truncation. `0x11B/0x11C
+    GetStartupInfoA/W`: zeroed 104-byte `STARTUPINFO` with `cb = 104`.
+    `0x11D/0x11E GetCurrentProcessId/GetCurrentThreadId`: the PID.
+  - `0x11F CreateFileA` / `0x120 CreateFileW`: resolve against the process
+    cwd, accept read access (`GENERIC_READ`/`FILE_READ_DATA`) and write
+    access (`GENERIC_WRITE`/`FILE_WRITE_DATA`/`FILE_APPEND_DATA`) with
+    dispositions `CREATE_NEW` (1), `CREATE_ALWAYS` (2), `OPEN_EXISTING` (3),
+    `OPEN_ALWAYS` (4) and `TRUNCATE_EXISTING` (5). Share mode, security
+    attributes, flags and template are ignored; directories opened as files
+    fail with `ERROR_ACCESS_DENIED` (5). File handles start at `0x100`, are
+    allocated per process and closed on exit. `0x121 SetFilePointer(handle,
+    dist_low, dist_high_ptr, method)`: a signed 32-bit `LONG` distance when
+    `dist_high_ptr` is NULL, otherwise the 64-bit low/high value; methods
+    `FILE_BEGIN` (0), `FILE_CURRENT` (1), `FILE_END` (2); negative results
+    fail with `ERROR_NEGATIVE_SEEK` (131). `0x122 GetFileSize(handle,
+    high_ptr)` fills the high dword when requested. `0x123 CloseHandle`:
+    closes file and find handles; console handles 0..2 are accepted as
+    no-ops; stale handles fail with `ERROR_INVALID_HANDLE` (6). `0x124
+    GetFileAttributesA`: folders get `FILE_ATTRIBUTE_DIRECTORY` (0x10) plus
+    any ramfs `R`/`H`/`S` bits (mapped to `0x1`/`0x2`/`0x4`); files get the
+    ramfs `R`/`H`/`S`/`A` bits (`0x1`/`0x2`/`0x4`/`0x20`) or
+    `FILE_ATTRIBUTE_NORMAL` (0x80) when none are set. `0x125 DeleteFileA`
+    deletes files only (directories fail `ERROR_ACCESS_DENIED`); `0x126
+    CreateDirectoryA` creates one level and sets `ERROR_ALREADY_EXISTS`
+    (183) when the target exists. `0x127 FindFirstFileA`, `0x128
+    FindNextFileA`, `0x129 FindClose`: snapshot matching cwd-relative
+    wildcard patterns (`*.*` and `*` both mean `*`), fill the 320-byte
+    `WIN32_FIND_DATAA` (attributes at 0, three FILETIMEs derived from the RTC
+    modification time, 64-bit size, name at offset 44), use find handles
+    starting at `0x10000000`, return `ERROR_FILE_NOT_FOUND` (2) on no match,
+    `ERROR_NO_MORE_FILES` (18) on exhaustion and `ERROR_INVALID_HANDLE` on a
+    stale handle.
+  - `0x12A GetLastError` / `0x12B SetLastError`: per-process error code.
+    `0x12C GetTickCount` / `0x12D GetTickCount64`: PIT uptime milliseconds
+    (low 32 bits / full 64 bits). `0x12E QueryPerformanceCounter`: raw
+    `rdtsc` stored through the pointer. `0x12F Sleep(ms)`: interruptible
+    `hlt` loop against PIT uptime (Ctrl+C can retire the process). `0x130
+    GetSystemTime` / `0x131 GetLocalTime`: 16-byte `SYSTEMTIME` from the
+    CMOS RTC including the weekday; both return the RTC reading (no timezone
+    conversion).
 
 **Limitations:** the loader remains a freestanding console loader, not a
 Win32/NT subsystem. There is no TLS, SEH, threads, dynamic DLL loading,
-file APIs, registry, GUI Win32 or process-creation API; imports are
-restricted to the 8 `KERNEL32.DLL` functions above and must be by name.
-Heap blocks are recycled in-process but their pages are returned to the
-frame allocator only at process exit; `VirtualAlloc` commits pages eagerly
-within its per-call cap (no demand paging or swap). Only one user process
-runs at a time from the shell (although it is preempted by kernel tasks).
-The bundled `hello.exe` is built by `tools/make-demo-exe.py` as a
-freestanding 2,560-byte PE32+ console image at `0x140000000` with three
-imports. The regression fixtures (`reloc.exe`, `bigbss.exe`, `memapi.exe`,
-`crash.exe`, `spin.exe`) are built by `tools/make-test-exes.py` and embedded
-only in `-TestFixtures` development builds. Full Windows applications
-(Chrome, VS Code, games, etc.) are far beyond this loader.
+registry, GUI Win32 or process-creation API, and no APIs from DLLs other
+than `KERNEL32.DLL`; imports must be by name and limited to the 50 functions
+above (the exact table is in `WIN_APIS` in `src/pe.rs` and
+[`RELEASE.md`](../../RELEASE.md)). File and directory support is limited to
+the listed APIs over the in-memory ramfs (no wide `DeleteFileW`/
+`GetFileAttributesW`/`FindFirstFileW`/`CreateDirectoryW`, no move/copy, no
+directory handles, no file locking); `GetConsoleScreenBufferInfo` is a
+static 80x25 view and console modes are stored but input stays
+line-buffered; `GetSystemTime`/`GetLocalTime` share the RTC reading. Heap
+blocks are recycled in-process but their pages are returned to the frame
+allocator only at process exit; `VirtualAlloc` commits pages eagerly within
+its per-call cap (no demand paging or swap). Only one user process runs at a
+time from the shell (although it is preempted by kernel tasks). The bundled
+`hello.exe` is built by `tools/make-demo-exe.py` as a freestanding
+2,560-byte PE32+ console image at `0x140000000` with three imports. The
+eleven regression fixtures (`reloc.exe`, `bigbss.exe`, `memapi.exe`,
+`crash.exe`, `spin.exe`, `console.exe`, `stdin.exe`, `envcwd.exe`,
+`fileapi.exe`, `find.exe`, `clock.exe`) are built by
+`tools/make-test-exes.py` and embedded only in `-TestFixtures` development
+builds. Full Windows applications (Chrome, VS Code, games, etc.) are far
+beyond this loader.
 
 
 Memory layout
@@ -425,7 +529,10 @@ Memory layout
   on demand, freed after the task has been switched off its stack.
 - **User mappings** live below `0x8000_0000_0000` in each process's private
   low L3 copy:
-  - API thunk page: `0x7000_0000` (1.75 GiB, one page);
+  - API thunk page: `0x7000_0000` (1.75 GiB, one page, 50 48-byte stubs);
+  - per-process command-line page: `0x7000_1000`-`0x7000_2000`
+    (`GetCommandLineA` at `0x7000_1000`, `GetCommandLineW` at `0x7000_1800`,
+    2 KiB each);
   - user stack: `0x7FF0_0000`-`0x8000_0000` (1 MiB, 256 pages, top 2 GiB);
   - process heap: `0x9000_0000`-`0xC000_0000` (768 MiB arena, lazily mapped);
   - PE image: preferred base when usable (`>= 0x1_0000_0000`), otherwise
@@ -489,23 +596,35 @@ Known limitations
   framebuffers fall back to the text-mode shell.
 - **Minimal `.exe` compatibility only.** The PE32+ loader handles
   freestanding console executables up to 1 GiB `SizeOfImage` / 128 MiB
-  mapped bytes, with ABS/HIGH/LOW/HIGHLOW/DIR64 relocations and only eight
-  `KERNEL32.DLL` imports by name (`GetStdHandle`, `WriteFile`, `ExitProcess`,
-  `GetProcessHeap`, `HeapAlloc`, `HeapFree`, `VirtualAlloc`, `VirtualFree`).
-  It is not Wine or a Win32/NT subsystem: there are no threads, TLS, SEH,
-  DLLs, file APIs, GUI, registry or userland process-creation ABI. Chrome,
+  mapped bytes / 96 sections, with ABS/HIGH/LOW/HIGHLOW/DIR64 relocations
+  and 50 `KERNEL32.DLL` imports by name (console I/O, modes and text
+  attributes, startup/command line, environment, cwd, module name, files
+  and directories, wildcard search, last error, clock/sleep, and heap/
+  `VirtualAlloc`; see [`RELEASE.md`](../../RELEASE.md) for the exact API
+  table and limits). It is not Wine or a Win32/NT subsystem: there is no
+  DLL loader or any non-`KERNEL32.DLL` API, no ordinal imports, no threads,
+  TLS, SEH, GUI (`user32`), registry, networking/Winsock, CRT or userland
+  process-creation ABI; console modes are stored but stdin stays
+  line-buffered; `GetSystemTime`/`GetLocalTime` share the RTC reading;
+  several wide/advanced file APIs (`DeleteFileW`, `GetFileAttributesW`,
+  `FindFirstFileW`, `CreateDirectoryW`, `MoveFile*`, `CopyFile*`,
+  `RemoveDirectory*`, file times, directory handles) are absent. Chrome,
   VS Code and similar applications will not run; the built-in Files app and
-  cmd-style shell cover basic file management over ramfs.
+  cmd-style shell, plus the Win32 file APIs over ramfs, cover basic file
+  management.
 - **No disk or USB storage.** Files live in ramfs seeded at build time
   (including `assets/exe/hello.exe` embedded with `include_bytes!`), so
   other `.exe` files can only be tried by embedding/adding them to ramfs.
-  Regression fixtures are gated behind the `test-fixtures` Cargo feature
-  and must not be included in release images.
+  Anything a PE writes through the Win32 file APIs lands in the 16 MiB
+  in-memory ramfs and is lost on reboot. Regression fixtures are gated
+  behind the `test-fixtures` Cargo feature and must not be included in
+  release images.
 - **One user process at a time, single CPU.** User processes are preempted
   by the timer alongside kernel tasks and ring-3 faults terminate only the
   faulting process (exit code 139), but the shell runs one `.exe` to
   completion before starting another, there is no `waitpid`/job API, and
-  there is no SMP.
+  there is no SMP. Win32 file/find handles and environment/cwd changes are
+  per-process; handles are reclaimed at process exit.
 
 
 Next steps
@@ -513,12 +632,14 @@ Next steps
 
 The natural order from here:
 
-1. **More user-mode ABI** - add console/file Win32 APIs, threads/TLS and
-   SEH, grow the `KERNEL32`/`ucrtbase` surface beyond the current functions,
-   support named imports from more DLLs and a simple DLL loader, add a
-   process-creation API and a tiny userland toolchain/test suite. Real
-   Windows apps remain far out of scope, but more small PE programs can be
-   supported incrementally.
+1. **More user-mode ABI** - add the remaining wide file APIs (`DeleteFileW`,
+   `GetFileAttributesW`, `FindFirstFileW`/`FindNextFileW`,
+   `CreateDirectoryW`), file management and directory handles, then
+   threads/TLS and SEH, grow the `KERNEL32`/`ucrtbase` surface beyond the
+   current 50 functions, support named imports from more DLLs and a simple
+   DLL loader, add a process-creation API and a tiny userland toolchain/test
+   suite. Real Windows apps remain far out of scope, but more small PE
+   programs can be supported incrementally.
 2. **Persistent storage** - a block driver and simple on-disk filesystem on
    top of the ramfs VFS layer, so `.exe` files and user data can be loaded
    from disk instead of being embedded.
