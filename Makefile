@@ -3,6 +3,8 @@ BUILD       := build
 KERNEL      := $(BUILD)/xdos.bin
 ISO         := $(BUILD)/xdos.iso
 RUST_LIB    := target/$(TARGET)/release/libxdos.a
+BOOT_DIR    := kernel/boot
+DISTRO_DIR  := distro
 
 .PHONY: all kernel iso run run-serial debug clean rustlib
 
@@ -11,36 +13,36 @@ all: iso
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/boot.o: boot/boot.S | $(BUILD)
+$(BUILD)/boot.o: $(BOOT_DIR)/boot.S | $(BUILD)
 	as --64 $< -o $@
 
-$(BUILD)/long_mode_start.o: boot/long_mode_start.S | $(BUILD)
+$(BUILD)/long_mode_start.o: $(BOOT_DIR)/long_mode_start.S | $(BUILD)
 	as --64 $< -o $@
 
-$(BUILD)/context_switch.o: boot/context_switch.S | $(BUILD)
+$(BUILD)/context_switch.o: $(BOOT_DIR)/context_switch.S | $(BUILD)
 	as --64 $< -o $@
 
-$(BUILD)/syscall_entry.o: boot/syscall_entry.S | $(BUILD)
+$(BUILD)/syscall_entry.o: $(BOOT_DIR)/syscall_entry.S | $(BUILD)
 	as --64 $< -o $@
 
-$(BUILD)/usermode_entry.o: boot/usermode_entry.S | $(BUILD)
+$(BUILD)/usermode_entry.o: $(BOOT_DIR)/usermode_entry.S | $(BUILD)
 	as --64 $< -o $@
 
 # Defer staleness checking to cargo rather than listing sources here.
 rustlib:
-	cargo -Zjson-target-spec build --release
+	cargo -Zjson-target-spec build --release -p xdos
 
 kernel: $(BUILD)/boot.o $(BUILD)/long_mode_start.o $(BUILD)/context_switch.o $(BUILD)/syscall_entry.o $(BUILD)/usermode_entry.o rustlib
-	ld -n -z noexecstack -T boot/linker.ld -o $(KERNEL) \
+	ld -n -z noexecstack -T $(BOOT_DIR)/linker.ld -o $(KERNEL) \
 		$(BUILD)/boot.o $(BUILD)/long_mode_start.o $(BUILD)/context_switch.o \
 		$(BUILD)/syscall_entry.o $(BUILD)/usermode_entry.o $(RUST_LIB)
 
 iso: kernel
 	mkdir -p $(BUILD)/isofiles/boot/grub
 	cp $(KERNEL) $(BUILD)/isofiles/boot/xdos.bin
-	cp grub.cfg $(BUILD)/isofiles/boot/grub/grub.cfg
+	cp $(DISTRO_DIR)/grub.cfg $(BUILD)/isofiles/boot/grub/grub.cfg
 	rm -rf $(BUILD)/isofiles/boot/grub/theme
-	cp -r boot/grub/theme $(BUILD)/isofiles/boot/grub/theme
+	cp -r $(DISTRO_DIR)/theme $(BUILD)/isofiles/boot/grub/theme
 	grub-mkrescue -o $(ISO) $(BUILD)/isofiles 2> /dev/null
 
 # Serial output appears in your terminal; VGA output in the QEMU window.

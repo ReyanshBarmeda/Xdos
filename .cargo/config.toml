@@ -1,5 +1,5 @@
 [build]
-target = "x86_64-xdos.json"
+target = "kernel/x86_64-xdos.json"
 
 [unstable]
 build-std = ["core", "alloc", "compiler_builtins"]

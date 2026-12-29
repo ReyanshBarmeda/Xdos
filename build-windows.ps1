@@ -4,12 +4,15 @@
 #   * rustup nightly (x86_64-pc-windows-gnu host), plus rust-src and
 #     llvm-tools. The GNU-hosted toolchain links host build scripts
 #     itself, so no MSVC link.exe is required.
-#   * Zig's bundled Clang as the assembler for boot/*.S (GNU as is not
+#   * Zig's bundled Clang as the assembler for kernel/boot/*.S (GNU as is not
 #     present on a stock Windows box). Install with: pip install ziglang
 #   * rust-lld (ships inside the Rust toolchain) as the ELF linker.
 #   * WSL with an Alpine distro for grub-mkrescue/xorriso and QEMU:
 #       wsl --import alpine C:\wsl\alpine alpine-minirootfs.tar.gz --version 1
 #       wsl -d alpine -- apk add grub grub-bios xorriso mtools qemu-system-x86_64
+#
+# Layout: kernel/ is the Xdos kernel, zeybros/ is the userland layer and
+# distro/ holds the GRUB config and theme that are packed into the ISO.
 #
 # Usage:
 #   .\build-windows.ps1            # build + make ISO + boot headless in QEMU
@@ -30,6 +33,8 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = $PSScriptRoot
 $Build = Join-Path $Root "build"
+$Kernel = Join-Path $Root "kernel"
+$Distro = Join-Path $Root "distro"
 $Toolchain = "nightly-x86_64-pc-windows-gnu"
 $Assemblies = @("boot", "long_mode_start", "context_switch", "syscall_entry", "usermode_entry")
 
@@ -41,9 +46,15 @@ function Find-Zig {
 }
 
 function Invoke-Native {
-    param([string]$Exe, [string[]]$Arguments)
-    & $Exe @Arguments
-    if ($LASTEXITCODE -ne 0) { throw "$Exe failed with exit code $LASTEXITCODE" }
+    param([string]$Exe, [string[]]$Arguments, [string]$WorkDir = "")
+    $pushed = $false
+    if ($WorkDir) { Push-Location $WorkDir; $pushed = $true }
+    try {
+        & $Exe @Arguments
+        if ($LASTEXITCODE -ne 0) { throw "$Exe failed with exit code $LASTEXITCODE" }
+    } finally {
+        if ($pushed) { Pop-Location }
+    }
 }
 
 function Invoke-KernelBuild {
@@ -58,18 +69,19 @@ function Invoke-KernelBuild {
     foreach ($name in $Assemblies) {
         Invoke-Native $zigExe @(
             "cc", "-target", "x86_64-freestanding-none", "-c",
-            (Join-Path $Root "boot\$name.S"), "-o", (Join-Path $Build "$name.o")
+            (Join-Path $Kernel "boot\$name.S"), "-o", (Join-Path $Build "$name.o")
         )
     }
 
-    # Rust staticlib. -Zjson-target-spec is required by current nightlies
-    # for .json target specs.
-    $cargoArgs = @("-Zjson-target-spec", "build", "--release")
+    # Rust staticlib for the `xdos` kernel package. The workspace root holds
+    # .cargo/config.toml (custom target + build-std), so cargo runs there.
+    # -Zjson-target-spec is required by current nightlies for .json targets.
+    $cargoArgs = @("-Zjson-target-spec", "build", "--release", "-p", "xdos")
     if ($TestFixtures) {
-        $cargoArgs += @("--features", "test-fixtures")
+        $cargoArgs += @("--features", "xdos/test-fixtures")
         Write-Host "[xdos] embedding regression fixtures (test build)"
     }
-    Invoke-Native "cargo" $cargoArgs
+    Invoke-Native "cargo" $cargoArgs $Root
 
     # Link the Multiboot2 ELF with the toolchain's rust-lld acting as ld.lld.
     $lld = Join-Path $env:USERPROFILE ".rustup\toolchains\$Toolchain\lib\rustlib\x86_64-pc-windows-gnu\bin\rust-lld.exe"
@@ -77,7 +89,7 @@ function Invoke-KernelBuild {
     $lib = Join-Path $Root "target\x86_64-xdos\release\libxdos.a"
     Invoke-Native $lld (@(
         "-flavor", "gnu", "-m", "elf_x86_64", "-n", "-z", "noexecstack",
-        "-T", (Join-Path $Root "boot\linker.ld"),
+        "-T", (Join-Path $Kernel "boot\linker.ld"),
         "-o", (Join-Path $Build "xdos.bin")
     ) + $objs + @($lib))
     Write-Host "[xdos] built build\xdos.bin"
@@ -89,9 +101,9 @@ set -e
 cd "$(ConvertTo-WslPath)"
 mkdir -p build/isofiles/boot/grub
 cp build/xdos.bin build/isofiles/boot/xdos.bin
-cp grub.cfg build/isofiles/boot/grub/grub.cfg
+cp distro/grub.cfg build/isofiles/boot/grub/grub.cfg
 rm -rf build/isofiles/boot/grub/theme
-cp -r boot/grub/theme build/isofiles/boot/grub/theme
+cp -r distro/theme build/isofiles/boot/grub/theme
 # grub-mkrescue bundles /boot/grub/fonts/unicode.pf2 automatically.
 grub-mkrescue -o build/xdos.iso build/isofiles >/dev/null 2>&1
 ls -l build/xdos.iso
@@ -110,7 +122,10 @@ function Invoke-Qemu {
 set -e
 cd "$(ConvertTo-WslPath)"
 rm -f build/serial.log
-timeout 12 qemu-system-x86_64 -cdrom build/xdos.iso -m 256M -display none \
+# Run for 30 s, then print the serial log. Unaccelerated TCG in WSL can
+# take ~15 s just to get through the GRUB menu timeout and kernel init,
+# so shorter runs used to exit before the desktop came up.
+timeout 30 qemu-system-x86_64 -cdrom build/xdos.iso -m 256M -display none \
     -serial file:build/serial.log -monitor none -no-reboot >/dev/null 2>&1 || true
 tr -d '\r' < build/serial.log | tail -25
 "@

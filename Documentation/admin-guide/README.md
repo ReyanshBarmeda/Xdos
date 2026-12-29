@@ -31,10 +31,33 @@ bundled `hello.exe`. User tasks own per-task kernel stacks, are preempted
 by the timer, and faults in ring 3 terminate only the faulting process.
 
 
+Repository layout
+-----------------
+
+The repository is a Cargo workspace (`.cargo/config.toml` selects the
+`x86_64-xdos` target and `build-std`) with a strict kernel/userland split:
+
+- `kernel/` - the Xdos kernel package (`xdos`): `kernel/boot/*.S`, the
+  linker script, `kernel/x86_64-xdos.json` and `kernel/src/`.
+- `zeybros/` - Zeybros, the userland OS built on Xdos. Currently only
+  `zeybros/abi/` (`zeybros-abi`) exists: the syscall numbers and shared
+  error codes, re-exported by `kernel/src/syscall.rs`. Runtime, desktop
+  shell and apps move here in later milestones; today `kernel/src/gui/`,
+  `kernel/src/apps/` and `kernel/src/cmd/` still implement the in-kernel
+  desktop.
+- `distro/` - `grub.cfg` and the generated GRUB theme (`distro/theme/`),
+  staged into the ISO under `/boot/grub/`.
+- `assets/`, `tools/`, `Documentation/` - font, test executables and
+  screenshots; generators for the GRUB theme and `.exe` fixtures; docs.
+
+Root `Cargo.toml` defines the workspace and both build profiles; member
+manifests live in `kernel/Cargo.toml` and `zeybros/abi/Cargo.toml`.
+
+
 Boot flow
 ---------
 
-1. GRUB2 loads the themed menu from `grub.cfg` and `boot/grub/theme/`
+1. GRUB2 loads the themed menu from `distro/grub.cfg` and `distro/theme/`
    (1024x768 styled background, framed menu, countdown bar, Graphical
    Desktop / Reboot / Shut Down entries, current menu label *Xdos OS 0.4.1 -
    Graphical Desktop*). The menu times out after 5 seconds.
@@ -42,7 +65,7 @@ Boot flow
    for a 1024x768 framebuffer with no fixed colour depth; GRUB selects the
    nearest supported mode (24 or 32 bpp on typical BIOS VBE and UEFI GOP
    firmware, 16 bpp also supported by the kernel).
-3. `boot/boot.S` verifies Multiboot2/CPUID/long-mode support (reporting
+3. `kernel/boot/boot.S` verifies Multiboot2/CPUID/long-mode support (reporting
    `XDOS-BOOT-ERROR: code ...` on COM1 if a prerequisite is missing),
    identity-maps the first 1 GiB, builds a 64 GiB higher-half direct map of
    physical memory at `0xFFFF_8000_0000_0000`, enables PAE + long mode +
@@ -95,9 +118,9 @@ Build and run on Linux
     make debug        # QEMU waits for gdb on :1234
     make clean
 
-The build assembles `boot/*.S`, compiles the Rust static library with
-`cargo -Zjson-target-spec build --release`, links the Multiboot2 ELF with
-`boot/linker.ld`, and builds `build/xdos.iso` with `grub-mkrescue`. The ISO
+The build assembles `kernel/boot/*.S`, compiles the Rust static library with
+`cargo -Zjson-target-spec build --release -p xdos`, links the Multiboot2 ELF with
+`kernel/boot/linker.ld`, and builds `build/xdos.iso` with `grub-mkrescue`. The ISO
 tree contains `/boot/xdos.bin`, `/boot/grub/grub.cfg` and the copied
 `/boot/grub/theme/` assets; `grub-mkrescue` supplies its own GRUB core and
 `unicode.pf2` font. The demo `hello.exe` is embedded into the kernel (ramfs)
@@ -193,10 +216,10 @@ embeds only `hello.exe` (verified: none of the fixture names appear in the
 release kernel).
 
 It uses the `nightly-x86_64-pc-windows-gnu` host toolchain, Zig's bundled
-Clang (`pip install ziglang`) for `boot/*.S`, `rust-lld` for linking, and an
+Clang (`pip install ziglang`) for `kernel/boot/*.S`, `rust-lld` for linking, and an
 Alpine WSL distro with `grub`, `grub-bios`, `xorriso`, `mtools` and
 `qemu-system-x86_64` for the ISO and boot test. The script copies
-`boot/grub/theme/` into the ISO alongside `grub.cfg`. `hello.exe` is
+`distro/theme/` into the ISO alongside `distro/grub.cfg`. `hello.exe` is
 embedded in the kernel binary, so the Windows build path needs no extra
 staging for it. See `Documentation/process/changes.md` for the full setup.
 
@@ -344,7 +367,7 @@ Verification status
 
 Verified for **v0.4.1** with `rustc 1.102.0-nightly (09a4ad6b6 2026-12-16)`:
 
-- The kernel library builds warning-free, links with `boot/linker.ld`, and
+- The kernel library builds warning-free, links with `kernel/boot/linker.ld`, and
   produces a bootable 33,751,040-byte ISO with `grub-mkrescue` (release
   build without `-TestFixtures`). The release kernel contains no fixture
   names (checked in `build/xdos.bin`; only `hello.exe` is present), contains

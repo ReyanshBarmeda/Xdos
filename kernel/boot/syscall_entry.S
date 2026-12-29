@@ -1,4 +1,4 @@
-# AMD64 SYSCALL entry — must match userland/abi/syscall_numbers.json
+# AMD64 SYSCALL entry — numbers must match zeybros/abi/src/syscall.rs
 # At entry: rax=num; rdi, rsi, rdx, r10, r8, r9 = args 1..6; rcx=return RIP; r11=RFLAGS.
 #
 # The syscall instruction does not switch stacks, so the entry sequence

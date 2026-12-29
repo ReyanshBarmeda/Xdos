@@ -1,0 +1,22 @@
+[package]
+name = "xdos"
+version = "0.4.1"
+edition = "2021"
+
+# Built as a staticlib so the hand-written boot assembly and the linker
+# script stay in control of the final image layout.
+[lib]
+name = "xdos"
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+# Syscall numbers and future shared kernel<->userland ABI types. Path-only;
+# Xdos and Zeybros have zero crates.io dependencies.
+zeybros-abi = { path = "../zeybros/abi" }
+
+# Development-only regression fixtures. Release ISOs are built without
+# this feature, so the fixtures never ship; `build-windows.ps1
+# -TestFixtures` enables them for the QEMU test matrix.
+[features]
+test-fixtures = []

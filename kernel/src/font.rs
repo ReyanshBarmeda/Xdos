@@ -6,4 +6,4 @@
 //! taken from the "vga-text-mode-fonts" collection:
 //! https://github.com/viler-int10h/vga-text-mode-fonts (FONTS/PC-IBM/VGA8.F16).
 
-pub static VGA_FONT_8X16: &[u8; 4096] = include_bytes!("../assets/vga8x16.bin");
+pub static VGA_FONT_8X16: &[u8; 4096] = include_bytes!("../../assets/vga8x16.bin");

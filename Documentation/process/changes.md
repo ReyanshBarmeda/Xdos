@@ -17,7 +17,7 @@ Linux requirements
   Verified with `rustc 1.102.0-nightly (09a4ad6b6 2026-12-16)`.
   `rust-toolchain.toml` pins the nightly channel and requests `rust-src`.
 - **GNU assembler and linker** from binutils (`as`, `ld`). The Makefile
-  assembles `boot/*.S` with `as --64` and links with `ld -n -z noexecstack`.
+  assembles `kernel/boot/*.S` with `as --64` and links with `ld -n -z noexecstack`.
 - **GRUB and xorriso** for the bootable ISO: `grub-mkrescue` plus BIOS and
   UEFI GRUB modules, `xorriso` and `mtools`
   (`apt install grub-pc-bin grub-efi-amd64-bin xorriso mtools`). The GRUB
@@ -33,7 +33,7 @@ Linux requirements
   (`python3 tools/make-test-exes.py`) use only the standard library
   (`zlib`, `struct`) to write PNGs and PE32+ files, so Pillow, MinGW and
   other compilers are not required. Generated assets are committed
-  (`boot/grub/theme/`, `assets/exe/hello.exe` and the eleven fixture
+  (`distro/theme/`, `assets/exe/hello.exe` and the eleven fixture
   executables), so a normal kernel build does not need Python. The
   fixtures are embedded into ramfs only when the `test-fixtures` Cargo
   feature is enabled (`build-windows.ps1 -TestFixtures`), never in release
@@ -49,7 +49,7 @@ also reads it to draw the GRUB logo and labels.
 Rust target specification
 -------------------------
 
-Xdos uses a custom target JSON at `x86_64-xdos.json` instead of the
+Xdos uses a custom target JSON at `kernel/x86_64-xdos.json` instead of the
 `x86_64-unknown-none` built-in target. Current nightlies require
 `-Zjson-target-spec` when building with a JSON target spec, and the spec has
 been updated to the current schema:
@@ -63,6 +63,31 @@ been updated to the current schema:
 The Makefile and `build-windows.ps1` both pass `-Zjson-target-spec`.
 
 
+Workspace layout (Xdos kernel + Zeybros userland)
+-------------------------------------------------
+
+The repository root is a Cargo workspace with two members:
+
+- `kernel/` - package `xdos` (version 0.4.1 while the transition starts):
+  `kernel/Cargo.toml`, `kernel/src/`, `kernel/boot/` (assembly and
+  `linker.ld`), and the target spec `kernel/x86_64-xdos.json`.
+- `zeybros/abi/` - package `zeybros-abi`, the `no_std` syscall-number and
+  error-code crate shared by the kernel and the future Zeybros userland.
+  `kernel/src/syscall.rs` re-exports it instead of defining its own
+  constants.
+
+Root `Cargo.toml` holds the workspace members and build profiles,
+`.cargo/config.toml` selects `kernel/x86_64-xdos.json` and `build-std`,
+and `rust-toolchain.toml` stays at the root. The GRUB config and theme
+moved to `distro/`; both build entry points stage them into
+`/boot/grub/` inside the ISO. Kernel sources are built from the workspace
+root so the relative `include_bytes!` paths reach `assets/` at the root.
+Only `kernel/src` may be linked into the kernel image: the build passes
+`-p xdos`, and `zeybros/` crates are never dependencies of the kernel
+except for `zeybros-abi`. The stale root `build.ps1` (which referenced a
+removed `userland/host/Xdos.Host` project) was deleted.
+
+
 Windows requirements
 --------------------
 
@@ -73,7 +98,7 @@ then delegates ISO creation and QEMU to WSL:
 - **rustup** with the `nightly-x86_64-pc-windows-gnu` toolchain, plus
   `rust-src` and `llvm-tools`. The GNU-hosted toolchain links host build
   scripts itself, so no MSVC `link.exe` is needed.
-- **Zig** (`pip install ziglang`) - its bundled Clang assembles `boot/*.S`
+- **Zig** (`pip install ziglang`) - its bundled Clang assembles `kernel/boot/*.S`
   for `x86_64-freestanding-none`. `boot.S` is written to assemble under both
   GNU as and Clang's integrated assembler.
 - **rust-lld** (ships inside the Rust toolchain at
@@ -98,16 +123,16 @@ then delegates ISO creation and QEMU to WSL:
 - **Python 3** (optional) on either Windows or WSL for regenerating the
   GRUB theme, rebuilding `assets/exe/hello.exe` or rebuilding the
   development fixtures with `tools/make-test-exes.py`. `build-windows.ps1`
-  does not invoke it; it copies the existing `boot/grub/theme/` directory
+  does not invoke it; it copies the existing `distro/theme/` directory
   into the ISO staging tree, embeds `hello.exe` into the kernel through
-  `include_bytes!` in `src/vfs/ramfs.rs`, and embeds the fixtures too only
+  `include_bytes!` in `kernel/src/vfs/ramfs.rs`, and embeds the fixtures too only
   when `-TestFixtures` is passed.
 
 
 GRUB theme assets and ISO contents
 ----------------------------------
 
-The bootloader menu theme lives in `boot/grub/theme/`:
+The bootloader menu theme lives in `distro/theme/`:
 
 - `background.png` - 1024x768 24-bit PNG with dark blue gradient, Xdos logo
   and wordmark, and footer text (currently 0.4.1).
@@ -122,8 +147,8 @@ Regenerate them at any time with:
 
 The generator also draws the version tagline into `background.png`, so run
 it after bumping the version (0.4.1 is the current version). Both `Makefile`
-(`make iso`) and `build-windows.ps1 iso` copy `grub.cfg` and
-`boot/grub/theme/` into the ISO tree under `/boot/grub/`. The GRUB
+(`make iso`) and `build-windows.ps1 iso` copy `distro/grub.cfg` and
+`distro/theme/` into the ISO tree under `/boot/grub/`. The GRUB
 configuration sets `gfxmode=1024x768x32,1024x768x24,800x600x32,800x600x24,auto`
 and loads `unicode.pf2` for the theme font.
 
@@ -132,7 +157,7 @@ The demo PE32+ executable is built separately with:
     python3 tools/make-demo-exe.py     # writes assets/exe/hello.exe (2,560 bytes)
 
 `hello.exe` is checked into git and embedded into the kernel by
-`src/vfs/ramfs.rs`, so the ISO staging tree needs no extra files. The PE
+`kernel/src/vfs/ramfs.rs`, so the ISO staging tree needs no extra files. The PE
 builder needs no Windows toolchain: it writes the DOS/PE32+ headers,
 sections, import table and a small hand-assembled x86_64 `.text` stub
 directly. The demo imports `GetStdHandle`, `WriteFile` and `ExitProcess`
@@ -148,7 +173,7 @@ bytes), `memapi.exe` (3,072 bytes), `crash.exe` (2,048 bytes), `spin.exe`
 (2,560 bytes), `console.exe` (5,120 bytes), `stdin.exe` (3,584 bytes),
 `envcwd.exe` (8,192 bytes), `fileapi.exe` (7,680 bytes), `find.exe` (5,632
 bytes) and `clock.exe` (4,096 bytes). They are committed as sources for
-repeatable testing, but `src/vfs/ramfs.rs` includes them only behind
+repeatable testing, but `kernel/src/vfs/ramfs.rs` includes them only behind
 `#[cfg(feature = "test-fixtures")]`. Release builds (`make iso`,
 `build-windows.ps1 iso` or `cargo build` without `--features
 test-fixtures`) embed only `hello.exe`; `build-windows.ps1 iso
@@ -157,13 +182,13 @@ test-fixtures`) embed only `hello.exe`; `build-windows.ps1 iso
 stdin, environment/cwd, file/directory, find and clock/error checks. Always
 rebuild a clean release ISO without the flag after testing.
 
-The kernel Multiboot2 header (`boot/boot.S`) requests a 1024x768 linear
+The kernel Multiboot2 header (`kernel/boot/boot.S`) requests a 1024x768 linear
 framebuffer with depth 0 (no colour-depth preference). GRUB therefore
 picks the best mode the firmware offers; in QEMU this yields
 1024x768x24 on both BIOS/VBE (`0xfd000000`, pitch 3072) and UEFI/GOP
 (`0x80000000`, pitch 3072), VirtualBox VBoxVGA gives 1024x768x32 at
 `0xe0000000` with pitch 4096, and 16 bpp direct-RGB modes are also
-accepted. `boot/boot.S` builds a 64 GiB higher-half direct map at
+accepted. `kernel/boot/boot.S` builds a 64 GiB higher-half direct map at
 `0xFFFF_8000_0000_0000`; all page-table, frame and framebuffer accesses use
 that alias through `memory::phys_to_virt`, so the framebuffer address does
 not have to fit the low 1 GiB identity map.
@@ -172,7 +197,7 @@ not have to fit the low 1 GiB identity map.
 Tool-specific notes
 -------------------
 
-- `boot/boot.S` uses GAS-prefixed far jump syntax (`ljmpl *%eax`) so the same
+- `kernel/boot/boot.S` uses GAS-prefixed far jump syntax (`ljmpl *%eax`) so the same
   source assembles with GNU as and Clang. The 64 GiB direct map's page
   tables are built with paired 32-bit writes before long mode, because the
   assembler runs in 32-bit protected mode at that point.
@@ -188,7 +213,7 @@ Tool-specific notes
   headless runs (`make run-serial`, `build-windows.ps1 run`) capture the
   boot lines; after hand-off the serial output continues with scheduler
   ticks from the counter tasks.
-- `grub.cfg` embeds a `multiboot2 /boot/xdos.bin` command, while GRUB
+- `distro/grub.cfg` embeds a `multiboot2 /boot/xdos.bin` command, while GRUB
   automatically bundles its own core image, fonts and modules via
   `grub-mkrescue`.
 - UEFI test invocation used during 0.2.x/0.3.x/0.4.x development (run from
@@ -213,7 +238,7 @@ Tool-specific notes
   Xdos!`) and returns to the prompt with `errorlevel` 0; on COM1 the
   program's bytes appear followed by `[xdos] user process exited with code
   0`. Ctrl+C cancels a running `.exe` job with exit code 130. The Terminal
-  runs every submitted command on a kernel worker task (`src/cmd/job.rs`),
+  runs every submitted command on a kernel worker task (`kernel/src/cmd/job.rs`),
   so the desktop stays responsive during long commands and PE output.
   Bare `.exe` names and `run`/`start`/`call` forward arguments; `run_pe`
   builds `"<absolute module path>" <args...>` into the command-line page at
@@ -237,12 +262,12 @@ Tool-specific notes
   Shell edits, created folders/files, Notepad saves and files written by
   PE programs through the Win32 file APIs are lost on reset (the volume is
   16 MiB). The desktop panel clock, `date`, `time` and file timestamps come
-  from the polled CMOS RTC (`src/rtc.rs`); there is no timezone or NTP, so
+  from the polled CMOS RTC (`kernel/src/rtc.rs`); there is no timezone or NTP, so
   `GetSystemTime`/`GetLocalTime` return the same RTC reading.
 - Ring-3 faults log `[xdos] user process fault (pid N, task 'pe-exe'):
   <reason> at rip 0x...` on COM1 and return exit code 139 to the shell;
   the kernel and desktop keep running. Kernel-mode faults remain panics.
-- `write_cr3` in `src/cpu.rs` must not be marked `options(nomem)`: the
+- `write_cr3` in `kernel/src/cpu.rs` must not be marked `options(nomem)`: the
   compiler must treat a CR3 switch as a memory barrier. `read_cr3` keeps
   `nomem`.
 - Building on Windows writes artifacts under `build\` and `target\`; both are
@@ -254,7 +279,7 @@ Problems after upgrading
 ------------------------
 
 - **New nightly rejects the JSON target spec** - make sure every cargo
-  invocation passes `-Zjson-target-spec`, and keep `x86_64-xdos.json` on the
+  invocation passes `-Zjson-target-spec`, and keep `kernel/x86_64-xdos.json` on the
   current schema (`rustc-abi`, `is-like-os`, integer widths).
 - **Linking fails with missing `memcpy`/`memset`** - ensure `build-std`
   includes `compiler_builtins`, `core` and `alloc` (see
@@ -265,13 +290,13 @@ Problems after upgrading
 - **`build-windows.ps1` assembly errors** - verify Zig is on PATH via the
   `ziglang` pip package or pass `-Zig <path>`.
 - **Menu looks unstyled or missing theme assets** - confirm
-  `boot/grub/theme/` was copied to `/boot/grub/theme/` in the ISO staging
-  directory and `grub.cfg` sets `theme=/boot/grub/theme/theme.txt`; run
+  `distro/theme/` was copied to `/boot/grub/theme/` in the ISO staging
+  directory and `distro/grub.cfg` sets `theme=/boot/grub/theme/theme.txt`; run
   `python3 tools/gen-grub-theme.py` if the PNGs are missing.
 - **No desktop appears** - check the serial log for the
   `[ ok ] framebuffer WxH @ ADDR pitch P bpp B` line. If the mode is not
   16/24/32 bpp direct RGB, the kernel falls back to the text-mode shell;
-  adjust `gfxmode` in `grub.cfg` or the VM's video settings.
+  adjust `gfxmode` in `distro/grub.cfg` or the VM's video settings.
 - **VirtualBox** - verified with VirtualBox 7.2.14 r174565 on the release
   v0.4.1 ISO. Create a fresh 64-bit VM (`--ostype Other_64`) with
   `--x86-pae=on --x86-long-mode=on`, 1024 MB RAM, 42 MB VRAM, VBoxVGA
@@ -290,7 +315,7 @@ Problems after upgrading
   console (CUI) images with `SizeOfImage` <= 1 GiB, <= 128 MiB of mapped
   bytes and <= 96 sections. Imports must be by name (no ordinals) from
   `KERNEL32.DLL` only, limited to the 50 functions listed in `WIN_APIS`
-  (`src/pe.rs`) and in [`RELEASE.md`](../../RELEASE.md): console output/input
+  (`kernel/src/pe.rs`) and in [`RELEASE.md`](../../RELEASE.md): console output/input
   (`WriteConsoleA/W`, `ReadConsoleA`, stdin `ReadFile`, console modes,
   `GetConsoleScreenBufferInfo`, `SetConsoleTextAttribute`), startup and
   process (`GetCommandLineA/W`, `GetStartupInfoA/W`,
@@ -326,9 +351,9 @@ Problems after upgrading
   `scheduler.rs` change and the `sti` in `task_trampoline`.
 - **`syscall` or ring-3 interrupts misbehave** - check the GDT user order
   (`USER_DATA_SELECTOR` `0x2B` at index 5, `USER_CODE_SELECTOR` `0x33` at
-  index 6), `STAR` setup in `src/cpu.rs`, the per-task TSS RSP0 /
+  index 6), `STAR` setup in `kernel/src/cpu.rs`, the per-task TSS RSP0 /
   `SYSCALL_KERNEL_STACK_TOP` update in `activate_task()`, and
-  `boot/syscall_entry.S` argument restore. A wrong order yields a
+  `kernel/boot/syscall_entry.S` argument restore. A wrong order yields a
   general-protection or page fault on the first `SYSRET` or timer tick
   from user mode. If user tasks hang the desktop, verify timer ticks still
   switch `TaskKind::User` tasks and that `sys_yield` enables interrupts
@@ -336,9 +361,9 @@ Problems after upgrading
 - **Freed memory leaks or a reboot/exiting process faults** - a task's
   kernel stack and address space must not be freed while that task still
   runs on its CR3 or stack. Keep the `REAP_QUEUE` / `reap_pending()`
-  deferred teardown in `src/scheduler.rs`, `src/shell.rs` and
-  `src/syscall.rs`, and keep `AddressSpace` frame ownership in
-  `src/address_space.rs`. Adding a new kernel allocation path must record
+  deferred teardown in `kernel/src/scheduler.rs`, `kernel/src/shell.rs` and
+  `kernel/src/syscall.rs`, and keep `AddressSpace` frame ownership in
+  `kernel/src/address_space.rs`. Adding a new kernel allocation path must record
   owned frames so `Drop` frees them.
 - **A user `VirtualAlloc` covers the process heap or corrupts mappings** -
   `range_is_free` must reject overlap with existing mappings, reservations

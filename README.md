@@ -44,6 +44,29 @@ More screenshots: [GRUB boot menu](assets/screenshots/grub-menu.png),
 [UEFI desktop](assets/screenshots/uefi-desktop.png).
 
 
+Repository layout
+-----------------
+
+The repository is a Cargo workspace that separates the kernel from the
+userland layer:
+
+| Path | Contents |
+|---|---|
+| `kernel/` | **Xdos kernel** - the only kernel in the tree (`xdos` package) |
+| `kernel/boot/` | Multiboot2 entry, long-mode start, context switch, syscall and usermode entry assembly, linker script |
+| `kernel/src/` | kernel sources, plus the GUI, apps and shell while the desktop is still linked in-kernel |
+| `zeybros/` | **Zeybros** - the userland OS built on Xdos |
+| `zeybros/abi/` | `zeybros-abi`: syscall numbers and shared ABI types used by both sides |
+| `distro/` | GRUB config (`grub.cfg`) and theme (`theme/`) packed into the ISO |
+| `assets/` | bitmap font, demo `.exe` and fixtures, screenshots |
+| `tools/` | GRUB theme generator, demo and fixture `.exe` builders |
+| `Documentation/` | admin guide, architecture and process documents |
+
+`zeybros/abi` is the first Zeybros crate; `kernel/src/syscall.rs` re-exports
+its syscall numbers. Runtime, desktop shell and apps move into `zeybros/`
+in later milestones.
+
+
 Running `.exe` files in 0.4.1
 ----------------------------
 
@@ -144,7 +167,7 @@ only be supplied through ramfs/initrd integration.
 
 To test other `.exe` files, they must be placed in ramfs (currently the
 kernel embeds them via `include_bytes!` or you add a file to
-`src/vfs/ramfs.rs`); the shell reports missing files, unsupported DLLs,
+`kernel/src/vfs/ramfs.rs`); the shell reports missing files, unsupported DLLs,
 imports, subsystems, machine types, bad relocations and malformed headers in
 the Terminal.
 
@@ -194,7 +217,7 @@ functions are:
   `GetModuleFileNameA` (ignores `hModule`, full ramfs path),
   `GetStartupInfoA/W` (zeroed 104-byte struct with `cb = 104`) and the
   environment/cwd getters follow the Win32 buffer/truncation conventions
-  implemented in `src/syscall.rs`. The `A` variants carry UTF-8 bytes here;
+  implemented in `kernel/src/syscall.rs`. The `A` variants carry UTF-8 bytes here;
   `W` variants carry UTF-16.
 - `GetSystemTime` and `GetLocalTime` both return the CMOS RTC wall clock (no
   timezone/DST); `QueryPerformanceCounter` is the raw TSC;
@@ -389,7 +412,7 @@ What is in 0.4.1
   Win64 thunks (`STUB_STRIDE = 48`); release kernels embed only `hello.exe`.
 - **Carries v0.4.0** - Terminal (Windows 10/11 dark style, CP437 grid,
   1000-line scrollback, selection/clipboard, history, Tab completion, wheel,
-  async jobs), cmd.exe-style shell (`src/cmd/`: quoting, escapes, `%VAR%`,
+  async jobs), cmd.exe-style shell (`kernel/src/cmd/`: quoting, escapes, `%VAR%`,
   pipelines/chains/redirection, wildcards, env/cwd/errorlevel, `set`/`set
   /a`/`set /p`, batch language, built-ins/aliases), hierarchical VFS v2 with
   attributes, RTC timestamps and Files/Notepad upgrades, draggable/
@@ -414,8 +437,9 @@ Building and running
 --------------------
 
 In order to build Xdos and its bootable ISO, use `make` on Linux, or
-`.\build-windows.ps1 all` on Windows. To build only the ISO on Linux then
-boot it in QEMU right away:
+`.\build-windows.ps1 all` on Windows. Both build the `xdos` package from
+`kernel/` and stage `distro/grub.cfg` plus `distro/theme/` into the ISO. To
+build only the ISO on Linux then boot it in QEMU right away:
 
     make            # build Xdos and the bootable ISO
     make run        # QEMU window + serial in your terminal
@@ -473,7 +497,7 @@ Verification status
 
 Verified for **v0.4.1** with `rustc 1.102.0-nightly (09a4ad6b6 2026-12-16)`:
 
-- The kernel library builds warning-free, links with `boot/linker.ld`, and
+- The kernel library builds warning-free, links with `kernel/boot/linker.ld`, and
   produces a bootable 33,751,040-byte ISO with `grub-mkrescue` (release build
   without `-TestFixtures`). The release kernel contains no fixture names
   (`console.exe`, `stdin.exe`, `envcwd.exe`, `fileapi.exe`, `find.exe`,

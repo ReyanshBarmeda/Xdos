@@ -8,14 +8,14 @@ and input work, and where the current limits are.
 Boot sequence
 -------------
 
-1. **GRUB2 boot menu** - `grub.cfg` plus the generated theme in
-   `boot/grub/theme/` (1024x768 PNG background, 9-slice menu/selection/
+1. **GRUB2 boot menu** - `distro/grub.cfg` plus the generated theme in
+   `distro/theme/` (1024x768 PNG background, 9-slice menu/selection/
    terminal-box pixmaps, countdown progress bar, `Unifont Regular 16` text).
    The menu offers *Xdos OS 0.4.1 - Graphical Desktop*, *Reboot* and
    *Shut Down* and times out after 5 seconds. GRUB loads the kernel as a
    Multiboot2 image and supplies a 1024x768 linear framebuffer with the
    nearest colour depth the firmware supports (`depth = 0` in the header).
-2. **`boot/boot.S`** - GRUB loads this at 1 MiB in 32-bit protected mode.
+2. **`kernel/boot/boot.S`** - GRUB loads this at 1 MiB in 32-bit protected mode.
    It stashes the Multiboot2 info pointer from `ebx` (CPUID clobbers `ebx`,
    so this happens first), verifies Multiboot2/CPUID/long-mode support,
    builds the initial page tables, enables PAE + long mode + paging and
@@ -30,9 +30,9 @@ Boot sequence
    and prints `XDOS-BOOT-ERROR: code <c> - <description>` (code 0 missing
    Multiboot2 magic, 1 no CPUID, 2 long mode unavailable, with a VirtualBox
    hint) in addition to the legacy VGA text write.
-3. **`boot/long_mode_start.S`** - reloads segment registers, puts the
+3. **`kernel/boot/long_mode_start.S`** - reloads segment registers, puts the
    Multiboot2 pointer in `rdi`, calls `kernel_main`.
-4. **`src/lib.rs`** - brings up subsystems in dependency order: GDT (the
+4. **`kernel/src/lib.rs`** - brings up subsystems in dependency order: GDT (the
    IDT references its selectors) -> IDT (so faults are reportable) -> PIC
    (remap before enabling interrupts) -> PIT -> frame allocator -> heap ->
    syscalls -> VFS -> IPC -> driver framework -> PCI scan -> mouse ->
@@ -55,35 +55,35 @@ What works
 
 | Subsystem | File | Notes |
 |---|---|---|
-| Boot to long mode | `boot/boot.S` | Multiboot2, CPUID checks, low 1 GiB identity map + 64 GiB higher-half direct map, PAE + long mode, COM1 boot-error diagnostics |
-| GRUB theme | `grub.cfg`, `boot/grub/theme/`, `tools/gen-grub-theme.py` | Branded BIOS + UEFI menu, logo, countdown bar |
-| GDT + TSS | `src/gdt.rs` | Ring-0/ring-3 segments, double-fault IST stack; TSS RSP0 is updated per task (`set_kernel_stack`) |
-| Interrupts (IDT) | `src/interrupts.rs` | Divide-by-zero, breakpoint, invalid opcode, GPF, page fault, double fault; ring-3 faults terminate only the faulting process |
-| PIC remapping | `src/pic.rs` | Moves IRQs off the exception vectors to 0x20-0x2F |
-| Timer | `src/pit.rs` | PIT at 100 Hz; uptime counter, `sleep_ms`, preemption tick |
-| Keyboard | `src/keyboard.rs` | PS/2 scancode set 1, shift/caps/ctrl/alt, arrow-key (E0) decoding, Ctrl combinations, nav/edit keys, held-key tracking, key ring buffer |
-| Mouse | `src/mouse.rs` | Polled PS/2 aux-port packets, IntelliMouse negotiation (4-byte wheel packets), bounds-clamped position/buttons and wheel accumulation |
-| RTC | `src/rtc.rs` | Polled CMOS MC146818 wall clock (`date`, `time`, file timestamps, desktop clock, `%DATE%`/`%TIME%`) |
-| Physical memory | `src/memory.rs` | Multiboot2 memory map parsing, bitmap frame allocator over up to 64 GiB (16,777,216 frames, 2 MiB `.bss` bitmap), `phys_to_virt` direct-map aliasing, alloc **and** free |
-| Virtual memory | `src/memory.rs`, `src/address_space.rs` | 4 KiB page mapper over the direct map, table walking, translation, `user_range_ok`, owned-frame address spaces with teardown and `KernelReserved` guard |
-| Kernel heap | `src/allocator.rs` | Fixed 2 MiB linked-list allocator with coalescing; `Box`, `Vec`, `String` all work |
-| Output | `src/vga_buffer.rs`, `src/serial.rs`, `src/framebuffer.rs` | `println!` to VGA text + framebuffer console + COM1; `serial_println!` to COM1 only |
-| Framebuffer | `src/boot_info.rs`, `src/framebuffer.rs` | Multiboot2 framebuffer tag parsing, direct-map alias for the physical framebuffer, 16/24/32 bpp direct-RGB encoding, fast span/rect fills |
-| Framebuffer console | `src/framebuffer.rs`, `src/font.rs` | 80x25 boot console below a boot title bar, mirrored until the splash starts |
-| GUI toolkit | `src/gui/draw.rs` | `Canvas` with clipping, rects/rounded rects, gradients, lines, circles, text and the Xdos logo |
-| Boot splash + cursor | `src/gui/mod.rs` | Progress splash, 12x19 arrow cursor with drop shadow, launch queue |
-| Desktop compositor | `src/gui/desktop.rs` | Wallpaper, icons, panel/start menu, window manager, event loop |
-| Applications/games | `src/apps/` | Terminal (Windows-style dark console), Files (VFS v2 browser), Notepad (VFS v2 editor), Calculator, About; Snake, Pong, Tic-Tac-Toe, 2048 |
-| Terminal/console | `src/console.rs`, `src/apps/terminal.rs` | CP437 cell grid, 1000-line scrollback, VT CSI subset, selection/clipboard, resize, line editor, history, Tab completion, wheel/scrollbar, async job polling and Ctrl+C cancel |
-| Shell | `src/cmd/` (`mod`, `parser`, `exec`, `io`, `job`, `builtins`), `src/shell.rs` | cmd.exe-style parser, pipelines/chains/redirection, env/cwd/errorlevel, built-ins, wildcards, batch files, async kernel-worker jobs; text fallback uses same engine |
-| Scheduler | `src/scheduler.rs`, `src/task.rs`, `boot/context_switch.S` | Round-robin preemptive kernel **and** user tasks, per-task CR3 and 16 KiB kernel stacks, `REAP_QUEUE`/`reap_pending`, `exit_current_user` retirement, ring-3 fault termination, kernel worker exit (`exit_current_kernel`), `kill_user_process`, `list_tasks` |
-| PCI | `src/pci.rs` | 32-bit config-space scan and device list |
-| Filesystem | `src/vfs/` | Hierarchical in-memory ramfs v2: case-insensitive dirs, attributes, RTC timestamps, wildcards, 16 MiB volume stats, seeded `/home/admin` (`Documents/`, `readme.txt`, `notes.txt`, `hello.exe`), `/etc/motd`, `/tmp`, `/bin`; dev fixtures only with Cargo feature `test-fixtures` |
-| IPC | `src/ipc.rs` | 32-slot message queue |
-| Syscalls | `src/syscall.rs`, `boot/syscall_entry.S` | `syscall`/`sysret` entry with per-task kernel stack and full argument restore; core syscalls plus 50 Win syscalls `0x100`-`0x131` |
-| PE32+ loader | `src/pe.rs` | Sparse AMD64 console `.exe` loader, base relocations, 50-import IAT patcher, user API thunk page (`STUB_STRIDE = 48`, up to six Win64 arguments), per-process command-line page |
-| Win64 shim | `src/win32.rs`, `src/process.rs` | Live stdout/stderr sinks for Terminal jobs or captured pipe/redirect buffers, live stdin, exit status, per-process Win32 state (last error, cwd, module path, environment map, console modes/text attribute, file and find handles) plus process heap and `VirtualAlloc`/`VirtualFree` state for the 50 `KERNEL32.DLL` functions |
-| ELF / processes | `src/elf.rs`, `src/process.rs`, `src/address_space.rs` | Legacy ELF loader and per-process private page tables, 1 MiB stack and ring-3 launch |
+| Boot to long mode | `kernel/boot/boot.S` | Multiboot2, CPUID checks, low 1 GiB identity map + 64 GiB higher-half direct map, PAE + long mode, COM1 boot-error diagnostics |
+| GRUB theme | `distro/grub.cfg`, `distro/theme/`, `tools/gen-grub-theme.py` | Branded BIOS + UEFI menu, logo, countdown bar |
+| GDT + TSS | `kernel/src/gdt.rs` | Ring-0/ring-3 segments, double-fault IST stack; TSS RSP0 is updated per task (`set_kernel_stack`) |
+| Interrupts (IDT) | `kernel/src/interrupts.rs` | Divide-by-zero, breakpoint, invalid opcode, GPF, page fault, double fault; ring-3 faults terminate only the faulting process |
+| PIC remapping | `kernel/src/pic.rs` | Moves IRQs off the exception vectors to 0x20-0x2F |
+| Timer | `kernel/src/pit.rs` | PIT at 100 Hz; uptime counter, `sleep_ms`, preemption tick |
+| Keyboard | `kernel/src/keyboard.rs` | PS/2 scancode set 1, shift/caps/ctrl/alt, arrow-key (E0) decoding, Ctrl combinations, nav/edit keys, held-key tracking, key ring buffer |
+| Mouse | `kernel/src/mouse.rs` | Polled PS/2 aux-port packets, IntelliMouse negotiation (4-byte wheel packets), bounds-clamped position/buttons and wheel accumulation |
+| RTC | `kernel/src/rtc.rs` | Polled CMOS MC146818 wall clock (`date`, `time`, file timestamps, desktop clock, `%DATE%`/`%TIME%`) |
+| Physical memory | `kernel/src/memory.rs` | Multiboot2 memory map parsing, bitmap frame allocator over up to 64 GiB (16,777,216 frames, 2 MiB `.bss` bitmap), `phys_to_virt` direct-map aliasing, alloc **and** free |
+| Virtual memory | `kernel/src/memory.rs`, `kernel/src/address_space.rs` | 4 KiB page mapper over the direct map, table walking, translation, `user_range_ok`, owned-frame address spaces with teardown and `KernelReserved` guard |
+| Kernel heap | `kernel/src/allocator.rs` | Fixed 2 MiB linked-list allocator with coalescing; `Box`, `Vec`, `String` all work |
+| Output | `kernel/src/vga_buffer.rs`, `kernel/src/serial.rs`, `kernel/src/framebuffer.rs` | `println!` to VGA text + framebuffer console + COM1; `serial_println!` to COM1 only |
+| Framebuffer | `kernel/src/boot_info.rs`, `kernel/src/framebuffer.rs` | Multiboot2 framebuffer tag parsing, direct-map alias for the physical framebuffer, 16/24/32 bpp direct-RGB encoding, fast span/rect fills |
+| Framebuffer console | `kernel/src/framebuffer.rs`, `kernel/src/font.rs` | 80x25 boot console below a boot title bar, mirrored until the splash starts |
+| GUI toolkit | `kernel/src/gui/draw.rs` | `Canvas` with clipping, rects/rounded rects, gradients, lines, circles, text and the Xdos logo |
+| Boot splash + cursor | `kernel/src/gui/mod.rs` | Progress splash, 12x19 arrow cursor with drop shadow, launch queue |
+| Desktop compositor | `kernel/src/gui/desktop.rs` | Wallpaper, icons, panel/start menu, window manager, event loop |
+| Applications/games | `kernel/src/apps/` | Terminal (Windows-style dark console), Files (VFS v2 browser), Notepad (VFS v2 editor), Calculator, About; Snake, Pong, Tic-Tac-Toe, 2048 |
+| Terminal/console | `kernel/src/console.rs`, `kernel/src/apps/terminal.rs` | CP437 cell grid, 1000-line scrollback, VT CSI subset, selection/clipboard, resize, line editor, history, Tab completion, wheel/scrollbar, async job polling and Ctrl+C cancel |
+| Shell | `kernel/src/cmd/` (`mod`, `parser`, `exec`, `io`, `job`, `builtins`), `kernel/src/shell.rs` | cmd.exe-style parser, pipelines/chains/redirection, env/cwd/errorlevel, built-ins, wildcards, batch files, async kernel-worker jobs; text fallback uses same engine |
+| Scheduler | `kernel/src/scheduler.rs`, `kernel/src/task.rs`, `kernel/boot/context_switch.S` | Round-robin preemptive kernel **and** user tasks, per-task CR3 and 16 KiB kernel stacks, `REAP_QUEUE`/`reap_pending`, `exit_current_user` retirement, ring-3 fault termination, kernel worker exit (`exit_current_kernel`), `kill_user_process`, `list_tasks` |
+| PCI | `kernel/src/pci.rs` | 32-bit config-space scan and device list |
+| Filesystem | `kernel/src/vfs/` | Hierarchical in-memory ramfs v2: case-insensitive dirs, attributes, RTC timestamps, wildcards, 16 MiB volume stats, seeded `/home/admin` (`Documents/`, `readme.txt`, `notes.txt`, `hello.exe`), `/etc/motd`, `/tmp`, `/bin`; dev fixtures only with Cargo feature `test-fixtures` |
+| IPC | `kernel/src/ipc.rs` | 32-slot message queue |
+| Syscalls | `kernel/src/syscall.rs`, `kernel/boot/syscall_entry.S` | `syscall`/`sysret` entry with per-task kernel stack and full argument restore; core syscalls plus 50 Win syscalls `0x100`-`0x131` |
+| PE32+ loader | `kernel/src/pe.rs` | Sparse AMD64 console `.exe` loader, base relocations, 50-import IAT patcher, user API thunk page (`STUB_STRIDE = 48`, up to six Win64 arguments), per-process command-line page |
+| Win64 shim | `kernel/src/win32.rs`, `kernel/src/process.rs` | Live stdout/stderr sinks for Terminal jobs or captured pipe/redirect buffers, live stdin, exit status, per-process Win32 state (last error, cwd, module path, environment map, console modes/text attribute, file and find handles) plus process heap and `VirtualAlloc`/`VirtualFree` state for the 50 `KERNEL32.DLL` functions |
+| ELF / processes | `kernel/src/elf.rs`, `kernel/src/process.rs`, `kernel/src/address_space.rs` | Legacy ELF loader and per-process private page tables, 1 MiB stack and ring-3 launch |
 
 
 Rendering and output
@@ -159,7 +159,7 @@ When no redraw is pending the loop executes `hlt`.
 
 ### Terminal, shell and filesystem
 
-`src/console.rs` is a CP437 cell-grid console: `Console` holds up to 1000
+`kernel/src/console.rs` is a CP437 cell-grid console: `Console` holds up to 1000
 lines of scrollback, a cursor, current attribute and selection/clipboard
 hooks, and interprets a VT CSI subset (erase, cursor movement, colors,
 scroll regions etc.). It treats bare `\n`, `0x0b`, `0x0c` as CRLF, `\r` as
@@ -178,8 +178,8 @@ Ctrl+C calls `Job::cancel`), and keeps the desktop responsive. `exit` closes
 the Terminal via the job result; cancelling a PE job calls
 `scheduler::kill_user_process(pid)` and records exit code 130.
 
-`src/cmd/` implements the cmd.exe-style shell for both the Terminal and the
-text fallback in `src/shell.rs`:
+`kernel/src/cmd/` implements the cmd.exe-style shell for both the Terminal and the
+text fallback in `kernel/src/shell.rs`:
 
 - **parser/tokenizer (`parser.rs`)** - quotes, `^` escapes, `%VAR%`
   expansion (dynamic `CD`, `DATE`, `TIME`, `RANDOM`, `ERRORLEVEL`, `PROMPT`),
@@ -201,7 +201,7 @@ text fallback in `src/shell.rs`:
   `for /d`, `for /f`, `goto :label`, `call :label`/batch, `shift`,
   `setlocal`/`endlocal`, `pause`, `exit /b` (returns from a called label
   with its code in `ERRORLEVEL`) and `%ERRORLEVEL%`.
-- **filesystem (`src/vfs/`)** - hierarchical in-memory ramfs v2 with
+- **filesystem (`kernel/src/vfs/`)** - hierarchical in-memory ramfs v2 with
   case-insensitive lookup, `/` separators, `.`/`..`, home contraction,
   create/write/append/truncate, mkdir/rmdir, copy/move/delete, stat/list,
   wildcard matching, attributes (`R`/`H`/`S`/`A`), RTC timestamps, 16 MiB
@@ -213,7 +213,7 @@ text fallback in `src/shell.rs`:
 
 Every app implements the `App` trait (`default_size`, `draw`, `on_key`,
 `on_mouse`, `update`). Terminal is described above; the text fallback in
-`src/shell.rs` delegates to the same `src/cmd` engine synchronously. Files
+`kernel/src/shell.rs` delegates to the same `kernel/src/cmd` engine synchronously. Files
 browses VFS v2 folders, previews files (showing `hello.exe` at 2,560 bytes)
 and supports creating folders/files; Notepad edits and saves
 `/home/admin/notes.txt` or new files; Calculator supports mouse and keyboard
@@ -241,7 +241,7 @@ PE32+ `.exe` loader and ring-3 user mode
 
 The shell command `run <file.exe>` (or typing the `.exe` name directly, or
 `start`/`call`) reads the file from ramfs and hands it to `run_pe`
-(`src/cmd/exec.rs`). `run_pe` builds the Win32 startup state from the
+(`kernel/src/cmd/exec.rs`). `run_pe` builds the Win32 startup state from the
 shell's cwd, environment and forwarded arguments (`WinStartup`), attaches
 live `ConsoleSink`s for stdout/stderr (forwarding to the Terminal job when
 unredirected, or to buffered sinks for pipes/redirection), marks stdin as
@@ -257,7 +257,7 @@ and painting throughout; user tasks are timer-preempted too. `spawn_pe`,
 `reap_pending` and the scheduler teardown paths keep earlier dead processes
 freed, and process teardown closes its Win32 file and find handles.
 
-- **Address space (`src/address_space.rs`)**: `AddressSpace::new` allocates
+- **Address space (`kernel/src/address_space.rs`)**: `AddressSpace::new` allocates
   a fresh L4, copies the kernel's higher-half entries, allocates a private
   copy of the low 512 GiB L3 and copies only `L3[0]` (the low 1 GiB
   supervisor identity map) into it, and sets `PAGE_USER` on L4[0]. Every
@@ -271,9 +271,9 @@ freed, and process teardown closes its Win32 file and find handles.
   copies (`write_bytes`, `read_bytes`, `zero_bytes`, `PE` loading) go
   through `with_active`, which disables interrupts and loads the target CR3
   briefly. `write_cr3` is deliberately compiled without `options(nomem)`
-  (see `src/cpu.rs`) so the compiler cannot move memory accesses across a
+  (see `kernel/src/cpu.rs`) so the compiler cannot move memory accesses across a
   CR3 switch; `read_cr3` keeps `nomem`.
-- **PE loading (`src/pe.rs`)**: validates the DOS `MZ` header, PE signature,
+- **PE loading (`kernel/src/pe.rs`)**: validates the DOS `MZ` header, PE signature,
   AMD64 machine (`0x8664`), PE32+ optional header (`0x020B`), console
   subsystem (CUI, 3), page-multiple section alignment, `SizeOfImage` (<= 1
   GiB), up to 96 sections, at most 128 MiB of mapped bytes, an entry point
@@ -296,7 +296,7 @@ freed, and process teardown closes its Win32 file and find handles.
 - **Imports and thunks**: only `KERNEL32.DLL` is accepted, and only
   hint/name imports (ordinals are rejected) of the 50 supported functions
   (up to 64 import descriptors, 256 imports per DLL). The exact list is in
-  [`RELEASE.md`](../../RELEASE.md) and in `WIN_APIS` (`src/pe.rs`). A user
+  [`RELEASE.md`](../../RELEASE.md) and in `WIN_APIS` (`kernel/src/pe.rs`). A user
   page at `STUB_BASE = 0x70000000` holds 50 48-byte x86_64 thunks
   (`STUB_STRIDE = 48`) that marshal up to six Win64 arguments into Xdos
   syscall registers (`rax` = syscall number, `rdi`/`rsi`/`rdx`/`r10`/`r8`/
@@ -318,7 +318,7 @@ freed, and process teardown closes its Win32 file and find handles.
 - **Ring 3 and syscalls**: the user task has `TaskKind::User` and its
   private CR3. Its trampoline loads the CR3 and data segments and `iretq`s
   to `0x33:entry` with `0x2B` stack segment. On `syscall`, SFMASK clears
-  IF and `boot/syscall_entry.S` stashes the user RSP in
+  IF and `kernel/boot/syscall_entry.S` stashes the user RSP in
   `SYSCALL_SCRATCH_RSP`, loads `SYSCALL_KERNEL_STACK_TOP` (the task's own
   kernel stack), builds the syscall frame there, saves all argument
   registers, calls `syscall_dispatch`, restores the argument registers and
@@ -355,7 +355,7 @@ freed, and process teardown closes its Win32 file and find handles.
   frames) and unmaps the task's kernel stack pages. Kernel-stack allocation
   rolls back partially mapped pages on failure; a failed `spawn_user_process`
   drops the `Process` box so nothing leaks.
-- **Win syscalls (`src/syscall.rs`, `src/process.rs`)**:
+- **Win syscalls (`kernel/src/syscall.rs`, `kernel/src/process.rs`)**:
   - `0x100 GetStdHandle(which)`: matches the low 32 bits of `-11` (stdout
     -> 1), `-10` (stderr -> 2), `-12` (stdin -> 0).
   - `0x101 WriteFile(handle, buf, len, written_ptr)`: for console handles
@@ -484,7 +484,7 @@ freed, and process teardown closes its Win32 file and find handles.
 Win32/NT subsystem. There is no TLS, SEH, threads, dynamic DLL loading,
 registry, GUI Win32 or process-creation API, and no APIs from DLLs other
 than `KERNEL32.DLL`; imports must be by name and limited to the 50 functions
-above (the exact table is in `WIN_APIS` in `src/pe.rs` and
+above (the exact table is in `WIN_APIS` in `kernel/src/pe.rs` and
 [`RELEASE.md`](../../RELEASE.md)). File and directory support is limited to
 the listed APIs over the in-memory ramfs (no wide `DeleteFileW`/
 `GetFileAttributesW`/`FindFirstFileW`/`CreateDirectoryW`, no move/copy, no
@@ -509,7 +509,7 @@ Memory layout
 -------------
 
 - **Low identity map:** `0x0`-`0x4000_0000` (first 1 GiB) is mapped 1:1
-  with 2 MiB supervisor-only, writable huge pages by `boot/boot.S` so the
+  with 2 MiB supervisor-only, writable huge pages by `kernel/boot/boot.S` so the
   kernel image at 1 MiB stays addressable during early boot and the kernel
   can run at low addresses. These huge pages are never split for user
   mappings (`ParentIsHugePage`).

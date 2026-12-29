@@ -3,7 +3,7 @@
 
 Pure Python standard library (zlib + struct) so it runs anywhere without
 Pillow. Outputs 24-bit PNG backgrounds and RGBA 9-slice pixmaps into
-boot/grub/theme/.
+distro/theme/.
 
 Usage: python tools/gen-grub-theme.py
 """
@@ -12,7 +12,7 @@ import struct
 import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "boot", "grub", "theme")
+OUT = os.path.join(ROOT, "distro", "theme")
 FONT_PATH = os.path.join(ROOT, "assets", "vga8x16.bin")
 
 W, H = 1024, 768

@@ -5,3 +5,10 @@ version = 4
 [[package]]
 name = "xdos"
 version = "0.4.1"
+dependencies = [
+ "zeybros-abi",
+]
+
+[[package]]
+name = "zeybros-abi"
+version = "0.1.0"
