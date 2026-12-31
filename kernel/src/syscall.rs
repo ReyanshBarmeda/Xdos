@@ -81,6 +81,7 @@ pub extern "C" fn syscall_dispatch(
         SYS_OPEN => sys_open(a1),
         SYS_OPEN_FLAGS => sys_open_flags(a1, a2),
         SYS_STAT => sys_stat(a1, a2),
+        SYS_READDIR => sys_readdir(a1, a2, a3, a4),
         SYS_CLOSE => sys_close(a1),
         SYS_MMAP => sys_mmap(a1, a2, a3, a4, a5, a6),
         SYS_MPROTECT => sys_mprotect(a1, a2, a3),
@@ -422,6 +423,36 @@ fn sys_stat(path_ptr: u64, info_ptr: u64) -> i64 {
         core::ptr::write_unaligned(info_ptr as *mut StatInfo, info);
     }
     0
+}
+
+/// `SYS_READDIR`: copy the name of entry `index` in a directory into the
+/// caller's buffer. Returns 0 past the last entry and `-ERANGE` when the
+/// buffer cannot hold the whole name.
+fn sys_readdir(path_ptr: u64, index: u64, buf_ptr: u64, buf_len: u64) -> i64 {
+    let raw = match copy_user_string(path_ptr, MAX_NATIVE_PATH) {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
+    let path = vfs::normalize_path(&raw);
+    let entries = match vfs::list_dir(&path) {
+        Ok(e) => e,
+        Err(e) => return crate::process::map_vfs_errno(e),
+    };
+    let Ok(i) = usize::try_from(index) else {
+        return 0;
+    };
+    let Some(entry) = entries.get(i) else {
+        return 0;
+    };
+    let name = entry.name.as_bytes();
+    if name.len() as u64 > buf_len {
+        return -ERANGE;
+    }
+    if !user_ok(buf_ptr, name.len() as u64) {
+        return -EFAULT;
+    }
+    write_user_bytes(buf_ptr, name);
+    name.len() as i64
 }
 
 fn sys_close(fd: u64) -> i64 {

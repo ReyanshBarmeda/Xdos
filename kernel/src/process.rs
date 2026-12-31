@@ -1006,7 +1006,7 @@ fn map_vfs_error(e: crate::vfs::VfsError) -> u32 {
 }
 
 /// Map a ramfs error onto the native `-errno` convention.
-fn map_vfs_errno(e: crate::vfs::VfsError) -> i64 {
+pub(crate) fn map_vfs_errno(e: crate::vfs::VfsError) -> i64 {
     use crate::vfs::VfsError;
     match e {
         VfsError::NotFound => -ENOENT,
