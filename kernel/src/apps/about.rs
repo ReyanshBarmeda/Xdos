@@ -42,7 +42,12 @@ impl App for AboutApp {
 
         draw_logo(c, 22, 20, 72, ACCENT, rgb(13, 27, 48));
         c.text(108, 22, "Xdos", rgb(248, 250, 252), 3);
-        c.text(110, 72, "Version 0.5.0  |  x86_64  |  Rust no_std", ACCENT_SOFT, 1);
+        let version = alloc::format!(
+            "Version {}  |  {}  |  x86_64",
+            crate::build::VERSION,
+            crate::build::stamp()
+        );
+        c.text(110, 72, &version, ACCENT_SOFT, 1);
         c.text(
             24,
             104,
