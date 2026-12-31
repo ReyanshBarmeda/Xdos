@@ -55,6 +55,14 @@ pub const SYS_STAT: u64 = 0x206;
 /// `readdir(path_ptr, index, buf_ptr, buf_len) -> name length`, 0 at the
 /// end of the directory, or `-ERANGE` when the buffer is too small.
 pub const SYS_READDIR: u64 = 0x207;
+/// `mkdir(path_ptr) -> 0`: create a directory.
+pub const SYS_MKDIR: u64 = 0x208;
+/// `unlink(path_ptr) -> 0`: remove a file.
+pub const SYS_UNLINK: u64 = 0x209;
+/// `rmdir(path_ptr) -> 0`: remove an empty directory.
+pub const SYS_RMDIR: u64 = 0x20A;
+/// `rename(old_path_ptr, new_path_ptr) -> 0`: move or rename an entry.
+pub const SYS_RENAME: u64 = 0x20B;
 
 // --- File open flags (SYS_OPEN_FLAGS) --------------------------------
 /// Access mode mask; the low two bits select read/write access.
