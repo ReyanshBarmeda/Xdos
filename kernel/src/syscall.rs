@@ -78,6 +78,7 @@ pub extern "C" fn syscall_dispatch(
         SYS_READ => sys_read(a1, a2, a3),
         SYS_YIELD => sys_yield(),
         SYS_OPEN => sys_open(a1),
+        SYS_OPEN_FLAGS => sys_open_flags(a1, a2),
         SYS_CLOSE => sys_close(a1),
         SYS_MMAP => sys_mmap(a1, a2, a3, a4, a5, a6),
         SYS_MPROTECT => sys_mprotect(a1, a2, a3),
@@ -354,6 +355,20 @@ fn sys_open(path_ptr: u64) -> i64 {
     };
     let path = vfs::normalize_path(&raw);
     match scheduler::with_current_process(|p| p.open_file_handle(&path)) {
+        Some(Ok(fd)) => fd as i64,
+        Some(Err(e)) => e,
+        None => -EBADF,
+    }
+}
+
+/// `SYS_OPEN_FLAGS`: open or create a file with read/write access flags.
+fn sys_open_flags(path_ptr: u64, flags: u64) -> i64 {
+    let raw = match copy_user_string(path_ptr, MAX_NATIVE_PATH) {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
+    let path = vfs::normalize_path(&raw);
+    match scheduler::with_current_process(|p| p.open_file_handle_flags(&path, flags)) {
         Some(Ok(fd)) => fd as i64,
         Some(Err(e)) => e,
         None => -EBADF,
