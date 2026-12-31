@@ -24,3 +24,17 @@ pub fn hhmm() -> alloc::string::String {
     let c = now();
     alloc::format!("{:02}:{:02}", c.hour, c.minute)
 }
+
+/// `HH:MM:SS` (or `up 1h 02m 03s (3723000 ms)` when `verbose`) from an
+/// uptime in milliseconds.
+pub fn format_uptime(ms: u64, verbose: bool) -> alloc::string::String {
+    let total_s = ms / 1000;
+    let h = total_s / 3600;
+    let m = (total_s % 3600) / 60;
+    let s = total_s % 60;
+    if verbose {
+        alloc::format!("up {}h {:02}m {:02}s ({} ms)", h, m, s, ms)
+    } else {
+        alloc::format!("{:02}:{:02}:{:02}", h, m, s)
+    }
+}

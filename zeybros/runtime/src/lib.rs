@@ -10,6 +10,7 @@
 
 extern crate alloc;
 
+pub mod build;
 pub mod display;
 pub mod fs;
 pub mod heap;
