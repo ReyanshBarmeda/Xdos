@@ -66,6 +66,9 @@ fn sys_open_flags(path: *const u8, flags: u64) -> i64 {
 fn sys_stat(path: *const u8, info: *mut StatInfo) -> i64 {
     unsafe { syscall6(SYS_STAT, path as u64, info as u64, 0, 0, 0, 0) }
 }
+fn sys_readdir(path: *const u8, index: u64, buf: *mut u8, len: u64) -> i64 {
+    unsafe { syscall6(SYS_READDIR, path as u64, index, buf as u64, len, 0, 0) }
+}
 fn sys_close(fd: u64) -> i64 {
     unsafe { syscall6(SYS_CLOSE, fd, 0, 0, 0, 0, 0) }
 }
@@ -224,6 +227,7 @@ static PATH_HELLO: &[u8] = b"/home/admin/hello.exe\0";
 static PATH_MOTD: &[u8] = b"/etc/motd\0";
 static PATH_MISSING: &[u8] = b"/no/such/file\0";
 static PATH_DIR: &[u8] = b"/bin\0";
+static PATH_HOME: &[u8] = b"/home/admin\0";
 
 static ARG_ECHO: &[u8] = b"--echo\0";
 static ARG_EXIT7: &[u8] = b"--exit7\0";
@@ -491,6 +495,60 @@ fn run_suite() -> ! {
         sys_stat(0x10 as *const u8, &mut st),
         -EFAULT,
         "stat bad path pointer -> -EFAULT",
+    );
+
+    // --- readdir: iterate a directory by index -----------------------
+    let mut tiny = [0u8; 4];
+    ctx.eq(
+        sys_readdir(PATH_HOME.as_ptr(), 0, tiny.as_mut_ptr(), 4),
+        -ERANGE,
+        "readdir short buffer -> -ERANGE",
+    );
+    ctx.eq(
+        sys_readdir(PATH_MOTD.as_ptr(), 0, tiny.as_mut_ptr(), 4),
+        -ENOTDIR,
+        "readdir on a file -> -ENOTDIR",
+    );
+    ctx.eq(
+        sys_readdir(PATH_MISSING.as_ptr(), 0, tiny.as_mut_ptr(), 4),
+        -ENOENT,
+        "readdir on missing path -> -ENOENT",
+    );
+    ctx.eq(
+        sys_readdir(PATH_HOME.as_ptr(), 0, 0x10 as *mut u8, 16),
+        -EFAULT,
+        "readdir bad buffer -> -EFAULT",
+    );
+    let mut names = 0usize;
+    let mut saw_hello = false;
+    let mut saw_docs = false;
+    let mut idx = 0u64;
+    loop {
+        let mut name = [0u8; 128];
+        let n = sys_readdir(PATH_HOME.as_ptr(), idx, name.as_mut_ptr(), 128);
+        if n <= 0 {
+            break;
+        }
+        let name = &name[..n as usize];
+        if name == b"hello.exe" {
+            saw_hello = true;
+        }
+        if name == b"Documents" {
+            saw_docs = true;
+        }
+        names += 1;
+        idx += 1;
+        if idx > 64 {
+            break;
+        }
+    }
+    ctx.ok(names >= 4, "readdir /home/admin lists entries");
+    ctx.ok(saw_hello, "readdir finds hello.exe");
+    ctx.ok(saw_docs, "readdir finds Documents");
+    ctx.eq(
+        sys_readdir(PATH_HOME.as_ptr(), idx, tiny.as_mut_ptr(), 4),
+        0,
+        "readdir past last entry -> 0",
     );
 
     // --- mmap / mprotect / munmap ------------------------------------
