@@ -63,6 +63,8 @@ pub const SYS_UNLINK: u64 = 0x209;
 pub const SYS_RMDIR: u64 = 0x20A;
 /// `rename(old_path_ptr, new_path_ptr) -> 0`: move or rename an entry.
 pub const SYS_RENAME: u64 = 0x20B;
+/// `sleep(ms) -> 0`: block until at least `ms` milliseconds have elapsed.
+pub const SYS_SLEEP: u64 = 0x20C;
 
 // --- File open flags (SYS_OPEN_FLAGS) --------------------------------
 /// Access mode mask; the low two bits select read/write access.
