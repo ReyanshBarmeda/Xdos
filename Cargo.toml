@@ -12,6 +12,7 @@ members = [
     "kernel",
     "zeybros/abi",
     "zeybros/runtime",
+    "zeybros/gfx",
     "zeybros/smoke",
 ]
 
