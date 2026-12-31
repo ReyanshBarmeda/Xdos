@@ -46,6 +46,8 @@ pub const SYS_DISPLAY_MAP: u64 = 0x201;
 pub const SYS_DISPLAY_PRESENT: u64 = 0x202;
 /// `input_read(events_ptr, max_events, flags) -> event count`
 pub const SYS_INPUT_READ: u64 = 0x203;
+/// `clock(info_ptr) -> 0`: monotonic uptime and wall-clock time.
+pub const SYS_CLOCK: u64 = 0x204;
 
 // Win64 API thunk syscalls used by the PE loader's stub page.
 pub const SYS_WIN_GETSTDHANDLE: u64 = 0x100;

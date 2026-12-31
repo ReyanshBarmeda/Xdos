@@ -31,6 +31,29 @@ pub struct DamageRect {
     pub height: i32,
 }
 
+/// `SYS_CLOCK` result: monotonic uptime together with the wall-clock date
+/// and time read from the RTC.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct ClockInfo {
+    /// Milliseconds since boot (monotonic).
+    pub uptime_ms: u64,
+    /// Wall-clock year (for example 2026).
+    pub year: u16,
+    /// Month, 1..=12.
+    pub month: u8,
+    /// Day of month, 1..=31.
+    pub day: u8,
+    /// Hour, 0..=23.
+    pub hour: u8,
+    /// Minute, 0..=59.
+    pub minute: u8,
+    /// Second, 0..=59.
+    pub second: u8,
+    /// Reserved for future expansion; always 0.
+    pub reserved: u8,
+}
+
 // --- Input events ----------------------------------------------------
 pub const INPUT_KEY: u16 = 1;
 pub const INPUT_POINTER_MOVE: u16 = 2;
