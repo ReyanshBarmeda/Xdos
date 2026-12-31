@@ -14,7 +14,8 @@ use alloc::vec::Vec;
 use core::slice;
 use core::mem::size_of;
 use zeybros_abi::types::{
-    ChannelPair, ClockInfo, DamageRect, DisplayInfo, InputEvent, StdioHandles,
+    ChannelPair, ClockInfo, DamageRect, DisplayInfo, InputEvent, StatInfo, StdioHandles,
+    FILE_KIND_DIR, FILE_KIND_FILE,
 };
 
 pub use zeybros_abi::syscall::*;
@@ -79,6 +80,7 @@ pub extern "C" fn syscall_dispatch(
         SYS_YIELD => sys_yield(),
         SYS_OPEN => sys_open(a1),
         SYS_OPEN_FLAGS => sys_open_flags(a1, a2),
+        SYS_STAT => sys_stat(a1, a2),
         SYS_CLOSE => sys_close(a1),
         SYS_MMAP => sys_mmap(a1, a2, a3, a4, a5, a6),
         SYS_MPROTECT => sys_mprotect(a1, a2, a3),
@@ -385,6 +387,41 @@ fn sys_open_flags(path_ptr: u64, flags: u64) -> i64 {
         Some(Err(e)) => e,
         None => -EBADF,
     }
+}
+
+/// `SYS_STAT`: metadata and modification time for a path.
+fn sys_stat(path_ptr: u64, info_ptr: u64) -> i64 {
+    let raw = match copy_user_string(path_ptr, MAX_NATIVE_PATH) {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
+    if !user_ok(info_ptr, size_of::<StatInfo>() as u64) {
+        return -EFAULT;
+    }
+    let path = vfs::normalize_path(&raw);
+    let Some(stat) = vfs::stat(&path) else {
+        return -ENOENT;
+    };
+    let info = StatInfo {
+        size: stat.size as u64,
+        attrs: stat.attrs as u32,
+        kind: if stat.is_dir {
+            FILE_KIND_DIR
+        } else {
+            FILE_KIND_FILE
+        },
+        year: stat.modified.year,
+        month: stat.modified.month,
+        day: stat.modified.day,
+        hour: stat.modified.hour,
+        minute: stat.modified.minute,
+        second: stat.modified.second,
+        reserved: 0,
+    };
+    unsafe {
+        core::ptr::write_unaligned(info_ptr as *mut StatInfo, info);
+    }
+    0
 }
 
 fn sys_close(fd: u64) -> i64 {
