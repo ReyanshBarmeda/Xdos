@@ -124,6 +124,9 @@ fn sys_display_present(rects: *const DamageRect, count: u64, flags: u64) -> i64 
 fn sys_input_read(events: *mut InputEvent, max: u64, flags: u64) -> i64 {
     unsafe { syscall6(SYS_INPUT_READ, events as u64, max, flags, 0, 0, 0) }
 }
+fn sys_clock(info: *mut ClockInfo) -> i64 {
+    unsafe { syscall6(SYS_CLOCK, info as u64, 0, 0, 0, 0, 0) }
+}
 fn sys_exit(code: i64) -> ! {
     unsafe {
         syscall6(SYS_EXIT, code as u64, 0, 0, 0, 0, 0);
@@ -546,6 +549,36 @@ fn run_suite() -> ! {
         sys_input_read(0x10 as *mut InputEvent, 1, CALL_NONBLOCK),
         -EFAULT,
         "input_read bad pointer -> -EFAULT",
+    );
+
+    // --- wall clock and monotonic uptime -----------------------------
+    let mut clock = ClockInfo::default();
+    ctx.eq(sys_clock(&mut clock), 0, "clock snapshot");
+    ctx.ok(
+        clock.year >= 2024 && clock.year <= 2100,
+        "clock year plausible",
+    );
+    ctx.ok((1..=12).contains(&clock.month), "clock month 1..=12");
+    ctx.ok((1..=31).contains(&clock.day), "clock day 1..=31");
+    ctx.ok(
+        clock.hour <= 23 && clock.minute <= 59 && clock.second <= 59,
+        "clock time fields in range",
+    );
+    ctx.eq(clock.reserved as i64, 0, "clock reserved byte is zero");
+    let mut later = ClockInfo::default();
+    let mut advanced = false;
+    for _ in 0..200 {
+        let _ = sys_yield();
+        if sys_clock(&mut later) == 0 && later.uptime_ms > clock.uptime_ms {
+            advanced = true;
+            break;
+        }
+    }
+    ctx.ok(advanced, "clock uptime advances");
+    ctx.eq(
+        sys_clock(0x10 as *mut ClockInfo),
+        -EFAULT,
+        "clock bad pointer -> -EFAULT",
     );
 
     // --- channels, same process --------------------------------------
