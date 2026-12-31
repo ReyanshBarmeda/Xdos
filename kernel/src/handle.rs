@@ -15,6 +15,8 @@ pub struct FileHandle {
     pub offset: u64,
     pub readable: bool,
     pub writable: bool,
+    /// Writes always go to the current end of the file (`O_APPEND`).
+    pub append: bool,
 }
 
 /// One entry in a process handle table.

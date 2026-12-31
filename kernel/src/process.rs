@@ -348,17 +348,106 @@ impl Process {
 
     /// Open an existing VFS file as a read-only native handle.
     pub fn open_file_handle(&mut self, path: &str) -> Result<u64, i64> {
-        let stat = crate::vfs::stat(path).ok_or(-ENOENT)?;
-        if stat.is_dir {
+        self.open_file_handle_flags(path, O_RDONLY)
+    }
+
+    /// Open or create a VFS file according to the `SYS_OPEN_FLAGS` flags.
+    ///
+    /// A read-only open of a missing file fails with `-ENOENT`; `O_CREAT`
+    /// creates an empty file; `O_TRUNC` empties an existing writable file
+    /// before the handle is returned.
+    pub fn open_file_handle_flags(&mut self, path: &str, flags: u64) -> Result<u64, i64> {
+        let allowed = O_ACCMODE | O_CREAT | O_TRUNC | O_APPEND;
+        if flags & !allowed != 0 {
+            return Err(-EINVAL);
+        }
+        let access = flags & O_ACCMODE;
+        if access == O_ACCMODE {
+            return Err(-EINVAL);
+        }
+        let readable = access != O_WRONLY;
+        let writable = access != O_RDONLY;
+        if flags & (O_TRUNC | O_APPEND) != 0 && !writable {
+            return Err(-EINVAL);
+        }
+        if path == "/" {
             return Err(-EISDIR);
         }
+
+        let mut initial_size = 0usize;
+        match crate::vfs::stat(path) {
+            Some(stat) => {
+                if stat.is_dir {
+                    return Err(-EISDIR);
+                }
+                if writable && stat.attrs & crate::vfs::ATTR_READONLY != 0 {
+                    return Err(-EACCES);
+                }
+                initial_size = stat.size;
+                if flags & O_TRUNC != 0 {
+                    crate::vfs::write_file(path, &[]).map_err(map_vfs_errno)?;
+                    initial_size = 0;
+                }
+            }
+            None => {
+                if flags & O_CREAT == 0 {
+                    return Err(-ENOENT);
+                }
+                crate::vfs::write_file(path, &[]).map_err(map_vfs_errno)?;
+            }
+        }
+
         let handle = Handle::File(crate::handle::FileHandle {
             path: String::from(path),
-            offset: 0,
-            readable: true,
-            writable: false,
+            offset: if flags & O_APPEND != 0 {
+                initial_size as u64
+            } else {
+                0
+            },
+            readable,
+            writable,
+            append: flags & O_APPEND != 0,
         });
         Ok(self.alloc_handle(handle))
+    }
+
+    /// Write bytes to an open native file handle at its current position
+    /// (or at the end for `O_APPEND` handles). The ramfs is an in-memory
+    /// volume, so the changed file is written back as a whole.
+    pub fn write_file_handle(&mut self, fd: u64, data: &[u8]) -> Result<usize, i64> {
+        let (path, offset, writable, append) = match self.handles.get(&fd) {
+            Some(Handle::File(f)) => (f.path.clone(), f.offset, f.writable, f.append),
+            _ => return Err(-EBADF),
+        };
+        if !writable {
+            return Err(-EACCES);
+        }
+        let mut content = crate::vfs::read_file(&path).ok_or(-ENOENT)?;
+        let start = if append {
+            content.len()
+        } else {
+            usize::try_from(offset).map_err(|_| -ENOSPC)?
+        };
+        let end = start.checked_add(data.len()).ok_or(-ENOSPC)?;
+        if end > crate::vfs::VOLUME_BYTES {
+            return Err(-ENOSPC);
+        }
+        if start > content.len() {
+            content.resize(start, 0);
+        }
+        if start == content.len() {
+            content.extend_from_slice(data);
+        } else if end <= content.len() {
+            content[start..end].copy_from_slice(data);
+        } else {
+            content.truncate(start);
+            content.extend_from_slice(data);
+        }
+        crate::vfs::write_file(&path, &content).map_err(map_vfs_errno)?;
+        if let Some(Handle::File(f)) = self.handles.get_mut(&fd) {
+            f.offset = end as u64;
+        }
+        Ok(data.len())
     }
 
     /// Read up to `buf.len()` bytes from a file handle, advancing its
@@ -913,6 +1002,21 @@ fn map_vfs_error(e: crate::vfs::VfsError) -> u32 {
         VfsError::NotEmpty => ERR_DIR_NOT_EMPTY,
         VfsError::NoSpace => ERR_DISK_FULL,
         VfsError::InvalidName => ERR_INVALID_NAME,
+    }
+}
+
+/// Map a ramfs error onto the native `-errno` convention.
+fn map_vfs_errno(e: crate::vfs::VfsError) -> i64 {
+    use crate::vfs::VfsError;
+    match e {
+        VfsError::NotFound => -ENOENT,
+        VfsError::Exists => -EEXIST,
+        VfsError::NotDir => -ENOTDIR,
+        VfsError::IsDir => -EISDIR,
+        VfsError::NotEmpty => -ENOTEMPTY,
+        VfsError::ReadOnly => -EACCES,
+        VfsError::NoSpace => -ENOSPC,
+        VfsError::InvalidName => -EINVAL,
     }
 }
 
