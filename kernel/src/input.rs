@@ -99,7 +99,7 @@ fn key_event_to_abi(ev: KeyEvent) -> InputEvent {
         kind: INPUT_KEY,
         flags,
         code: key_code(ev.key),
-        value: 1,
+        value: if ev.released { 0 } else { 1 },
         x: 0,
         y: 0,
         reserved: 0,
