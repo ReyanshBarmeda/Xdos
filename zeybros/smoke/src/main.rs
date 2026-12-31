@@ -148,6 +148,9 @@ fn sys_input_read(events: *mut InputEvent, max: u64, flags: u64) -> i64 {
 fn sys_clock(info: *mut ClockInfo) -> i64 {
     unsafe { syscall6(SYS_CLOCK, info as u64, 0, 0, 0, 0, 0) }
 }
+fn sys_sleep(ms: u64) -> i64 {
+    unsafe { syscall6(SYS_SLEEP, ms, 0, 0, 0, 0, 0) }
+}
 fn sys_exit(code: i64) -> ! {
     unsafe {
         syscall6(SYS_EXIT, code as u64, 0, 0, 0, 0, 0);
@@ -942,6 +945,15 @@ fn run_suite() -> ! {
         -EFAULT,
         "clock bad pointer -> -EFAULT",
     );
+    ctx.eq(sys_sleep(0), 0, "sleep zero returns immediately");
+    let mut before = ClockInfo::default();
+    let mut after = ClockInfo::default();
+    ctx.eq(sys_clock(&mut before), 0, "clock before sleep");
+    ctx.eq(sys_sleep(25), 0, "sleep 25 ms");
+    ctx.eq(sys_clock(&mut after), 0, "clock after sleep");
+    let slept = after.uptime_ms.saturating_sub(before.uptime_ms);
+    ctx.ok(slept >= 20, "sleep 25 ms advances uptime by at least 20 ms");
+    ctx.ok(slept < 5000, "sleep 25 ms does not stall for seconds");
 
     // --- channels, same process --------------------------------------
     let mut pair = ChannelPair::default();
