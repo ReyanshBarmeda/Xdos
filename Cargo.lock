@@ -22,6 +22,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "zeybros-desktop"
+version = "0.1.0"
+dependencies = [
+ "zeybros-abi",
+ "zeybros-apps",
+ "zeybros-gfx",
+ "zeybros-runtime",
+]
+
+[[package]]
 name = "zeybros-gfx"
 version = "0.1.0"
 

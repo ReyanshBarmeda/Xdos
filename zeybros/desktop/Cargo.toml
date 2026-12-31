@@ -1,0 +1,15 @@
+[package]
+name = "zeybros-desktop"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "zeybros-desktop"
+path = "src/main.rs"
+
+[dependencies]
+zeybros-abi = { path = "../abi" }
+zeybros-apps = { path = "../apps" }
+zeybros-gfx = { path = "../gfx" }
+zeybros-runtime = { path = "../runtime" }
