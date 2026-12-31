@@ -69,6 +69,18 @@ fn sys_stat(path: *const u8, info: *mut StatInfo) -> i64 {
 fn sys_readdir(path: *const u8, index: u64, buf: *mut u8, len: u64) -> i64 {
     unsafe { syscall6(SYS_READDIR, path as u64, index, buf as u64, len, 0, 0) }
 }
+fn sys_mkdir(path: *const u8) -> i64 {
+    unsafe { syscall6(SYS_MKDIR, path as u64, 0, 0, 0, 0, 0) }
+}
+fn sys_unlink(path: *const u8) -> i64 {
+    unsafe { syscall6(SYS_UNLINK, path as u64, 0, 0, 0, 0, 0) }
+}
+fn sys_rmdir(path: *const u8) -> i64 {
+    unsafe { syscall6(SYS_RMDIR, path as u64, 0, 0, 0, 0, 0) }
+}
+fn sys_rename(from: *const u8, to: *const u8) -> i64 {
+    unsafe { syscall6(SYS_RENAME, from as u64, to as u64, 0, 0, 0, 0) }
+}
 fn sys_close(fd: u64) -> i64 {
     unsafe { syscall6(SYS_CLOSE, fd, 0, 0, 0, 0, 0) }
 }
@@ -549,6 +561,135 @@ fn run_suite() -> ! {
         sys_readdir(PATH_HOME.as_ptr(), idx, tiny.as_mut_ptr(), 4),
         0,
         "readdir past last entry -> 0",
+    );
+
+    // --- mkdir, unlink, rmdir and rename -----------------------------
+    let zdir = b"/tmp/zdir\0";
+    let zsub = b"/tmp/zdir/sub\0";
+    let zsub2 = b"/tmp/zdir/sub2\0";
+    let zf = b"/tmp/zdir/f.txt\0";
+    let zg = b"/tmp/zdir/g.txt\0";
+    let zh = b"/tmp/zdir/h.txt\0";
+    let zbad_parent = b"/no/such/dir\0";
+    let zroot = b"/\0";
+    ctx.eq(sys_mkdir(zdir.as_ptr()), 0, "mkdir /tmp/zdir");
+    ctx.eq(sys_mkdir(zdir.as_ptr()), -EEXIST, "mkdir existing -> -EEXIST");
+    ctx.eq(
+        sys_mkdir(zbad_parent.as_ptr()),
+        -ENOENT,
+        "mkdir missing parent -> -ENOENT",
+    );
+    ctx.eq(sys_mkdir(zroot.as_ptr()), -EEXIST, "mkdir / -> -EEXIST");
+    ctx.eq(
+        sys_mkdir(0x10 as *const u8),
+        -EFAULT,
+        "mkdir bad pointer -> -EFAULT",
+    );
+    ctx.eq(sys_mkdir(zsub.as_ptr()), 0, "mkdir nested /tmp/zdir/sub");
+    ctx.eq(sys_stat(zdir.as_ptr(), &mut st), 0, "stat created directory");
+    ctx.eq(st.kind as i64, FILE_KIND_DIR as i64, "created path is directory");
+    ctx.eq(
+        sys_rmdir(zdir.as_ptr()),
+        -ENOTEMPTY,
+        "rmdir non-empty directory -> -ENOTEMPTY",
+    );
+    ctx.eq(
+        sys_rmdir(PATH_MOTD.as_ptr()),
+        -ENOTDIR,
+        "rmdir file -> -ENOTDIR",
+    );
+    ctx.eq(sys_rmdir(zroot.as_ptr()), -EINVAL, "rmdir / -> -EINVAL");
+    ctx.eq(
+        sys_rmdir(PATH_MISSING.as_ptr()),
+        -ENOENT,
+        "rmdir missing -> -ENOENT",
+    );
+    ctx.eq(
+        sys_rmdir(0x10 as *const u8),
+        -EFAULT,
+        "rmdir bad pointer -> -EFAULT",
+    );
+
+    let ffd = sys_open_flags(zf.as_ptr(), O_WRONLY | O_CREAT | O_TRUNC);
+    ctx.ok(ffd >= 3, "create /tmp/zdir/f.txt");
+    ctx.eq(sys_write(ffd as u64, b"data".as_ptr(), 4), 4, "write f.txt");
+    let _ = sys_close(ffd as u64);
+    ctx.eq(
+        sys_unlink(zdir.as_ptr()),
+        -EISDIR,
+        "unlink directory -> -EISDIR",
+    );
+    ctx.eq(
+        sys_unlink(PATH_MISSING.as_ptr()),
+        -ENOENT,
+        "unlink missing -> -ENOENT",
+    );
+    ctx.eq(
+        sys_unlink(0x10 as *const u8),
+        -EFAULT,
+        "unlink bad pointer -> -EFAULT",
+    );
+
+    ctx.eq(
+        sys_rename(zf.as_ptr(), zg.as_ptr()),
+        0,
+        "rename f.txt to g.txt",
+    );
+    ctx.eq(
+        sys_stat(zf.as_ptr(), &mut st),
+        -ENOENT,
+        "old name gone after rename",
+    );
+    ctx.eq(sys_stat(zg.as_ptr(), &mut st), 0, "new name exists after rename");
+    ctx.eq(st.size as i64, 4, "renamed file keeps content size");
+    ctx.eq(st.kind as i64, FILE_KIND_FILE as i64, "renamed file is a file");
+    let hfd = sys_open_flags(zh.as_ptr(), O_WRONLY | O_CREAT | O_TRUNC);
+    let _ = sys_close(hfd as u64);
+    ctx.eq(
+        sys_rename(zg.as_ptr(), zh.as_ptr()),
+        -EEXIST,
+        "rename onto existing -> -EEXIST",
+    );
+    ctx.eq(
+        sys_rename(PATH_MISSING.as_ptr(), zg.as_ptr()),
+        -ENOENT,
+        "rename missing source -> -ENOENT",
+    );
+    ctx.eq(
+        sys_rename(zdir.as_ptr(), zsub.as_ptr()),
+        -EINVAL,
+        "rename directory into itself -> -EINVAL",
+    );
+    ctx.eq(
+        sys_rename(0x10 as *const u8, zg.as_ptr()),
+        -EFAULT,
+        "rename bad source pointer -> -EFAULT",
+    );
+    ctx.eq(
+        sys_rename(zg.as_ptr(), 0x10 as *const u8),
+        -EFAULT,
+        "rename bad target pointer -> -EFAULT",
+    );
+    ctx.eq(
+        sys_rename(zsub.as_ptr(), zsub2.as_ptr()),
+        0,
+        "rename empty directory",
+    );
+    ctx.eq(
+        sys_stat(zsub.as_ptr(), &mut st),
+        -ENOENT,
+        "old directory name gone",
+    );
+    ctx.eq(sys_stat(zsub2.as_ptr(), &mut st), 0, "stat renamed directory");
+    ctx.eq(st.kind as i64, FILE_KIND_DIR as i64, "renamed dir is directory");
+    ctx.eq(sys_rmdir(zsub2.as_ptr()), 0, "rmdir renamed empty dir");
+    ctx.eq(sys_unlink(zg.as_ptr()), 0, "unlink g.txt");
+    ctx.eq(sys_unlink(zh.as_ptr()), 0, "unlink h.txt");
+    ctx.eq(sys_rmdir(zdir.as_ptr()), 0, "rmdir now-empty /tmp/zdir");
+    ctx.eq(
+        sys_stat(zdir.as_ptr(), &mut st),
+        -ENOENT,
+        "removed directory is gone",
     );
 
     // --- mmap / mprotect / munmap ------------------------------------
