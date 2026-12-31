@@ -83,6 +83,7 @@ pub extern "C" fn syscall_dispatch(
         SYS_STAT => sys_stat(a1, a2),
         SYS_READDIR => sys_readdir(a1, a2, a3, a4),
         SYS_MKDIR => sys_mkdir(a1),
+        SYS_UNLINK => sys_unlink(a1),
         SYS_CLOSE => sys_close(a1),
         SYS_MMAP => sys_mmap(a1, a2, a3, a4, a5, a6),
         SYS_MPROTECT => sys_mprotect(a1, a2, a3),
@@ -464,6 +465,19 @@ fn sys_mkdir(path_ptr: u64) -> i64 {
     };
     let path = vfs::normalize_path(&raw);
     match vfs::mkdir(&path) {
+        Ok(()) => 0,
+        Err(e) => crate::process::map_vfs_errno(e),
+    }
+}
+
+/// `SYS_UNLINK`: remove a regular file. Directories need `SYS_RMDIR`.
+fn sys_unlink(path_ptr: u64) -> i64 {
+    let raw = match copy_user_string(path_ptr, MAX_NATIVE_PATH) {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
+    let path = vfs::normalize_path(&raw);
+    match vfs::remove_file(&path) {
         Ok(()) => 0,
         Err(e) => crate::process::map_vfs_errno(e),
     }
