@@ -63,6 +63,9 @@ fn sys_open(path: *const u8) -> i64 {
 fn sys_open_flags(path: *const u8, flags: u64) -> i64 {
     unsafe { syscall6(SYS_OPEN_FLAGS, path as u64, flags, 0, 0, 0, 0) }
 }
+fn sys_stat(path: *const u8, info: *mut StatInfo) -> i64 {
+    unsafe { syscall6(SYS_STAT, path as u64, info as u64, 0, 0, 0, 0) }
+}
 fn sys_close(fd: u64) -> i64 {
     unsafe { syscall6(SYS_CLOSE, fd, 0, 0, 0, 0, 0) }
 }
@@ -454,6 +457,41 @@ fn run_suite() -> ! {
     );
     ctx.ok(&fbuf4[..6] == b"onetwo", "O_APPEND writes both go to end");
     let _ = sys_close(rfd as u64);
+
+    // --- stat: kind, size, attributes and mtime ----------------------
+    let mut st = StatInfo::default();
+    ctx.eq(sys_stat(PATH_MOTD.as_ptr(), &mut st), 0, "stat /etc/motd");
+    ctx.eq(st.kind as i64, FILE_KIND_FILE as i64, "stat motd kind file");
+    ctx.ok(st.size > 0, "stat motd size > 0");
+    ctx.eq(st.reserved as i64, 0, "stat reserved byte is zero");
+    ctx.ok(
+        st.year >= 2024 && st.year <= 2100 && (1..=12).contains(&st.month),
+        "stat motd mtime plausible",
+    );
+    ctx.eq(sys_stat(PATH_DIR.as_ptr(), &mut st), 0, "stat /bin");
+    ctx.eq(st.kind as i64, FILE_KIND_DIR as i64, "stat /bin kind directory");
+    ctx.eq(st.size as i64, 0, "stat directory size is zero");
+    ctx.eq(
+        sys_stat(tmp_a.as_ptr(), &mut st),
+        0,
+        "stat created temp file",
+    );
+    ctx.eq(st.size as i64, 3, "stat sees truncated-and-rewritten size");
+    ctx.eq(
+        sys_stat(PATH_MISSING.as_ptr(), &mut st),
+        -ENOENT,
+        "stat missing path -> -ENOENT",
+    );
+    ctx.eq(
+        sys_stat(PATH_MOTD.as_ptr(), 0x10 as *mut StatInfo),
+        -EFAULT,
+        "stat bad info pointer -> -EFAULT",
+    );
+    ctx.eq(
+        sys_stat(0x10 as *const u8, &mut st),
+        -EFAULT,
+        "stat bad path pointer -> -EFAULT",
+    );
 
     // --- mmap / mprotect / munmap ------------------------------------
     let p = sys_mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS);
