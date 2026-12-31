@@ -8,19 +8,32 @@
 
 extern crate alloc;
 
+#[cfg(all(feature = "compat", feature = "minimal"))]
+compile_error!("features `compat` and `minimal` are mutually exclusive");
+#[cfg(not(any(feature = "compat", feature = "minimal")))]
+compile_error!("enable exactly one profile feature: `compat` (default) or `minimal`");
+
 pub mod address_space;
 pub mod allocator;
+#[cfg(feature = "compat")]
 pub mod apps;
 pub mod boot_info;
+pub mod channel;
+#[cfg(feature = "compat")]
 pub mod cmd;
+#[cfg(feature = "compat")]
 pub mod console;
 pub mod cpu;
+pub mod display;
 pub mod driver;
 pub mod elf;
 pub mod font;
 pub mod framebuffer;
 pub mod gdt;
+#[cfg(feature = "compat")]
 pub mod gui;
+pub mod handle;
+pub mod input;
 pub mod interrupts;
 pub mod ipc;
 pub mod keyboard;
@@ -36,6 +49,7 @@ pub mod rtc;
 pub mod scheduler;
 pub mod security;
 pub mod serial;
+#[cfg(feature = "compat")]
 pub mod shell;
 pub mod sync;
 pub mod syscall;
@@ -128,6 +142,12 @@ pub extern "C" fn kernel_main(multiboot_info_addr: u64) -> ! {
 
     // Physical memory must be up before the heap, which needs frames.
     unsafe { memory::init(multiboot_info_addr) };
+    // Create the shared kernel L3 slot for task kernel stacks before any
+    // process address space exists, so every process shares it and stacks
+    // allocated later (for ring-3 spawns) are mapped on every CR3.
+    if let Err(e) = memory::ensure_kernel_l4_entry(task::TASK_STACK_REGION_BASE) {
+        panic!("task stack region setup failed: {:?}", e);
+    }
     let (used, total) = memory::stats();
     println!(
         "[ ok ] frame allocator: {} KiB usable, {} KiB in use",
@@ -142,12 +162,15 @@ pub extern "C" fn kernel_main(multiboot_info_addr: u64) -> ! {
 
     syscall::init();
     vfs::init();
+    vfs::initrd::mount_boot_modules();
     ipc::init();
     driver::init_framework();
     let pci_devices = pci::init();
     driver::init_all(&pci_devices);
     mouse::init();
     framebuffer::init_from_boot();
+    display::init();
+    #[cfg(feature = "compat")]
     gui::init();
     net::init();
 
@@ -163,18 +186,30 @@ pub extern "C" fn kernel_main(multiboot_info_addr: u64) -> ! {
     // their interleaved serial output is the proof the scheduler is
     // actually switching between them, not just running one to
     // completion.
-    // Boot a graphical desktop when GRUB handed us a drawable linear
-    // framebuffer; fall back to the line-oriented text shell otherwise
-    // (plain VGA text mode or an exotic pixel format).
-    if framebuffer::usable() {
-        gui::boot_splash();
-        scheduler::spawn("desktop", gui::desktop_task, 0)
-            .expect("failed to spawn desktop task");
-    } else {
-        scheduler::spawn("shell", shell_task, 0).expect("failed to spawn shell task");
+    spawn_zeybros_smoke();
+
+    // `compat` (default) boots the temporary in-kernel desktop or text
+    // shell. `minimal` leaves the screen to a ring-3 Zeybros compositor:
+    // only the kernel, the ABI self-test and the scheduler run.
+    #[cfg(feature = "compat")]
+    {
+        // Boot a graphical desktop when GRUB handed us a drawable linear
+        // framebuffer; fall back to the line-oriented text shell otherwise
+        // (plain VGA text mode or an exotic pixel format).
+        if framebuffer::usable() {
+            gui::boot_splash();
+            scheduler::spawn("desktop", gui::desktop_task, 0)
+                .expect("failed to spawn desktop task");
+        } else {
+            scheduler::spawn("shell", shell_task, 0).expect("failed to spawn shell task");
+        }
+        scheduler::spawn("counter-A", counter_task, b'A' as u64)
+            .expect("failed to spawn counter-A");
+        scheduler::spawn("counter-B", counter_task, b'B' as u64)
+            .expect("failed to spawn counter-B");
     }
-    scheduler::spawn("counter-A", counter_task, b'A' as u64).expect("failed to spawn counter-A");
-    scheduler::spawn("counter-B", counter_task, b'B' as u64).expect("failed to spawn counter-B");
+    #[cfg(feature = "minimal")]
+    println!("[ ok ] minimal profile: no in-kernel desktop, apps or shell");
 
     println!(
         "[ ok ] {} tasks spawned, handing off to scheduler",
@@ -184,9 +219,28 @@ pub extern "C" fn kernel_main(multiboot_info_addr: u64) -> ! {
     unsafe { scheduler::start() }
 }
 
+/// Spawn the ring-3 Zeybros ABI self-test when the boot initrd provides
+/// `/bin/zeybros-smoke`. It runs as an ordinary user process (pid
+/// allocated by the process table) and exits when finished.
+fn spawn_zeybros_smoke() {
+    let path = "/bin/zeybros-smoke";
+    if vfs::stat(path).is_none() {
+        return;
+    }
+    let Some(image) = vfs::read_file(path) else {
+        return;
+    };
+    let argv = [alloc::string::String::from(path)];
+    match crate::process::Process::spawn_native("zeybros-smoke", &image, &argv, &[], 0, None) {
+        Ok(pid) => println!("[ ok ] zeybros-smoke spawned as pid {}", pid),
+        Err(e) => println!("[warn] zeybros-smoke spawn failed: {}", e),
+    }
+}
+
 /// Fallback text-mode shell, used when no usable linear framebuffer was
 /// provided by the bootloader. The graphical desktop normally takes over
 /// the screen instead of this task.
+#[cfg(feature = "compat")]
 extern "C" fn shell_task(_arg: u64) -> ! {
     println!();
     println!(
@@ -245,6 +299,7 @@ extern "C" fn shell_task(_arg: u64) -> ! {
 /// A demo task proving the scheduler actually interleaves execution.
 /// `arg` is an ASCII byte identifying which instance this is, so two
 /// copies of the same function print distinguishably.
+#[cfg(feature = "compat")]
 extern "C" fn counter_task(arg: u64) -> ! {
     let label = arg as u8 as char;
     let mut count: u64 = 0;

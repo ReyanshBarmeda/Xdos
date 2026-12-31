@@ -1,8 +1,10 @@
 //! Processes — address space + user/kernel mode metadata.
 
 use crate::address_space::AddressSpace;
+use crate::channel::ChannelEndpoint;
 use crate::elf::{load, ElfError};
 use crate::gdt::USER_DATA_SELECTOR;
+use crate::handle::{default_console_handles, Handle};
 use crate::memory::{MapError, PAGE_SIZE};
 use crate::pe::{self, PeError};
 use crate::scheduler;
@@ -10,6 +12,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
+use zeybros_abi::syscall::*;
 
 static NEXT_PID: AtomicU64 = AtomicU64::new(2);
 
@@ -90,6 +93,31 @@ const MEM_RELEASE: u32 = 0x8000;
 
 const HEAP_ZERO_MEMORY: u32 = 0x0000_0008;
 
+/// Native wait state of a child process tracked in its parent's table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChildStatus {
+    Running,
+    Exited(i64),
+}
+
+/// Result of probing a parent's child table for `SYS_WAIT`.
+pub enum WaitProbe {
+    Reaped(u64, i64),
+    StillRunning,
+    NoChild,
+}
+
+/// Coarse view of a process handle used by syscall routing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandleKind {
+    Stdin,
+    Serial,
+    Vga,
+    File,
+    Channel(ChannelEndpoint),
+    Other,
+}
+
 pub struct Process {
     pub pid: u64,
     pub name: &'static str,
@@ -97,6 +125,18 @@ pub struct Process {
     pub address_space: AddressSpace,
     pub user_entry: u64,
     pub user_stack: u64,
+    /// Parent pid for native `SYS_SPAWN` children (0 for kernel/root
+    /// processes). Used to deliver the exit status to the parent.
+    pub parent_pid: u64,
+    /// Children spawned by this process with their exit status once reaped
+    /// data is pending, keyed by child pid.
+    pub children: BTreeMap<u64, ChildStatus>,
+    // --- Native per-process handle table ---
+    handles: BTreeMap<u64, Handle>,
+    next_handle: u64,
+    /// User virtual address of the shared display backbuffer mapping, once
+    /// `SYS_DISPLAY_MAP` has been called.
+    pub display_base: Option<u64>,
     // --- Minimal Win32 user-memory state ---
     /// Reserved `VirtualAlloc` ranges as `(base, end)` (page aligned).
     reservations: Vec<(u64, u64)>,
@@ -217,6 +257,11 @@ impl Process {
             address_space,
             user_entry,
             user_stack,
+            parent_pid: 0,
+            children: BTreeMap::new(),
+            handles: default_console_handles(),
+            next_handle: 3,
+            display_base: None,
             reservations: Vec::new(),
             valloc_next: VIRTUAL_SEARCH_BASE,
             heap_next: USER_HEAP_BASE,
@@ -236,6 +281,254 @@ impl Process {
             win_next_file: WIN_FILE_HANDLE_START,
             win_next_find: WIN_FIND_HANDLE_START,
         }
+    }
+
+    // -----------------------------------------------------------------
+    // Native handle table (Zeybros ABI)
+    // -----------------------------------------------------------------
+
+    /// Coarse classification of handle `fd` for syscall routing.
+    pub fn handle_kind(&self, fd: u64) -> Option<HandleKind> {
+        match self.handles.get(&fd)? {
+            Handle::ConsoleStdin => Some(HandleKind::Stdin),
+            Handle::ConsoleSerial => Some(HandleKind::Serial),
+            Handle::ConsoleVga => Some(HandleKind::Vga),
+            Handle::File(_) => Some(HandleKind::File),
+            Handle::Channel(ep) => Some(HandleKind::Channel(*ep)),
+        }
+    }
+
+    /// Duplicate handle `fd` into a new owned handle (channel endpoints
+    /// gain a reference). The caller owns the result and must release it
+    /// or install it into a handle table.
+    pub fn dup_handle(&self, fd: u64) -> Option<Handle> {
+        self.handles.get(&fd).map(|h| h.dup())
+    }
+
+    /// Allocate the lowest free descriptor number >= 3 for `handle`.
+    pub fn alloc_handle(&mut self, handle: Handle) -> u64 {
+        let mut fd = self.next_handle.max(3);
+        while self.handles.contains_key(&fd) {
+            fd = fd.wrapping_add(1).max(3);
+        }
+        self.next_handle = fd.wrapping_add(1).max(3);
+        self.handles.insert(fd, handle);
+        fd
+    }
+
+    /// Replace handles 0..2 with `stdio` (releasing any previous handles).
+    pub fn install_stdio(&mut self, stdio: [Handle; 3]) {
+        let old = core::mem::replace(&mut self.handles, BTreeMap::new());
+        for (_, h) in old {
+            h.release();
+        }
+        for (i, h) in stdio.into_iter().enumerate() {
+            self.handles.insert(i as u64, h);
+        }
+    }
+
+    /// Remove `fd` from the table and hand ownership to the caller. The
+    /// caller releases it outside the scheduler lock (releasing a channel
+    /// handle wakes waiters and takes the scheduler lock again).
+    pub fn take_handle(&mut self, fd: u64) -> Option<Handle> {
+        self.handles.remove(&fd)
+    }
+
+    /// Close `fd`, releasing its handle ownership. Returns false when the
+    /// descriptor is not open in this process. Must not be called while
+    /// holding the scheduler lock for a channel handle.
+    pub fn close_handle(&mut self, fd: u64) -> bool {
+        if let Some(h) = self.take_handle(fd) {
+            h.release();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Open an existing VFS file as a read-only native handle.
+    pub fn open_file_handle(&mut self, path: &str) -> Result<u64, i64> {
+        let stat = crate::vfs::stat(path).ok_or(-ENOENT)?;
+        if stat.is_dir {
+            return Err(-EISDIR);
+        }
+        let handle = Handle::File(crate::handle::FileHandle {
+            path: String::from(path),
+            offset: 0,
+            readable: true,
+            writable: false,
+        });
+        Ok(self.alloc_handle(handle))
+    }
+
+    /// Read up to `buf.len()` bytes from a file handle, advancing its
+    /// offset. Non-file handles return `Err(-EBADF)` so callers can route
+    /// console/channel handles separately.
+    pub fn read_file_handle(&mut self, fd: u64, buf: &mut [u8]) -> Result<usize, i64> {
+        let (path, offset) = match self.handles.get(&fd) {
+            Some(Handle::File(f)) => {
+                if !f.readable {
+                    return Err(-EBADF);
+                }
+                (f.path.clone(), f.offset)
+            }
+            _ => return Err(-EBADF),
+        };
+        let data = crate::vfs::read_file(&path).ok_or(-EBADF)?;
+        if offset >= data.len() as u64 {
+            return Ok(0);
+        }
+        let start = offset as usize;
+        let n = (data.len() - start).min(buf.len());
+        buf[..n].copy_from_slice(&data[start..start + n]);
+        if let Some(Handle::File(f)) = self.handles.get_mut(&fd) {
+            f.offset = offset + n as u64;
+        }
+        Ok(n)
+    }
+
+    /// Endpoint of a channel handle, if `fd` names one.
+    pub fn channel_endpoint(&self, fd: u64) -> Option<ChannelEndpoint> {
+        match self.handles.get(&fd)? {
+            Handle::Channel(ep) => Some(*ep),
+            _ => None,
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Native process creation and wait state
+    // -----------------------------------------------------------------
+
+    pub fn add_child(&mut self, pid: u64) {
+        self.children.insert(pid, ChildStatus::Running);
+    }
+
+    pub fn forget_child(&mut self, pid: u64) {
+        self.children.remove(&pid);
+    }
+
+    /// Called by the scheduler with the parent's `Process` while the
+    /// scheduler lock is held. Ignored for untracked pids.
+    pub fn record_child_exit(&mut self, child_pid: u64, status: i64) {
+        if let Some(slot) = self.children.get_mut(&child_pid) {
+            *slot = ChildStatus::Exited(status);
+        }
+    }
+
+    /// Non-blocking half of `SYS_WAIT`: reap an already-exited matching
+    /// child, report that a matching child is still running, or report
+    /// that no matching child exists.
+    pub fn try_wait_child(&mut self, pid_filter: i64) -> WaitProbe {
+        if pid_filter > 0 {
+            let pid = pid_filter as u64;
+            match self.children.get(&pid).copied() {
+                Some(ChildStatus::Exited(status)) => {
+                    self.children.remove(&pid);
+                    WaitProbe::Reaped(pid, status)
+                }
+                Some(ChildStatus::Running) => WaitProbe::StillRunning,
+                None => WaitProbe::NoChild,
+            }
+        } else {
+            let exited = self
+                .children
+                .iter()
+                .find_map(|(&pid, st)| match st {
+                    ChildStatus::Exited(status) => Some((pid, *status)),
+                    ChildStatus::Running => None,
+                });
+            if let Some((pid, status)) = exited {
+                self.children.remove(&pid);
+                return WaitProbe::Reaped(pid, status);
+            }
+            if self.children.values().any(|s| *s == ChildStatus::Running) {
+                WaitProbe::StillRunning
+            } else {
+                WaitProbe::NoChild
+            }
+        }
+    }
+
+    /// Load an ELF64 or PE32+ image from memory and schedule it as a
+    /// ring-3 process. `stdio` is installed as handles 0..2 when supplied;
+    /// on failure the handles are released before returning.
+    pub fn spawn_native(
+        name: &'static str,
+        image: &[u8],
+        argv: &[String],
+        envp: &[String],
+        parent_pid: u64,
+        stdio: Option<[Handle; 3]>,
+    ) -> Result<u64, i64> {
+        scheduler::reap_pending();
+        let mut stdio = stdio;
+        let built = (|| -> Result<Process, i64> {
+            if image.starts_with(b"\x7fELF") {
+                let mut aspace = AddressSpace::new().map_err(map_errno)?;
+                let loaded = load(&mut aspace, image).map_err(elf_errno)?;
+                let stack_top = aspace.map_user_stack().map_err(map_errno)?;
+                let sp = setup_elf_stack(&aspace, stack_top, argv, envp).map_err(map_errno)?;
+                let pid = NEXT_PID.fetch_add(1, Ordering::Relaxed);
+                let mut proc =
+                    Process::new_user(pid, name, aspace, loaded.entry, sp, WinStartup::minimal(name));
+                proc.parent_pid = parent_pid;
+                Ok(proc)
+            } else if image.starts_with(b"MZ") {
+                let mut aspace = AddressSpace::new().map_err(map_errno)?;
+                let loaded = pe::load(&mut aspace, image).map_err(|_| -ENOEXEC)?;
+                let stack_top = aspace.map_user_stack().map_err(map_errno)?;
+
+                let cmdline = join_cmdline(argv, name);
+                let (cmd_a, cmd_w) = encode_cmdline(&cmdline);
+                aspace
+                    .alloc_user_page(pe::CMDLINE_BASE, false)
+                    .map_err(map_errno)?;
+                aspace.write_bytes(pe::CMDLINE_A, &cmd_a);
+                aspace.write_bytes(pe::CMDLINE_W, &cmd_w);
+                let entry_rsp = stack_top - 8;
+                aspace.write_bytes(entry_rsp, &[0u8; 8]);
+
+                let mut env = BTreeMap::new();
+                for kv in envp {
+                    if let Some(eq) = kv.find('=') {
+                        if eq > 0 {
+                            env.insert(String::from(&kv[..eq]), String::from(&kv[eq + 1..]));
+                        }
+                    }
+                }
+                let startup = WinStartup {
+                    module: String::from(name),
+                    cwd: String::from("/"),
+                    env,
+                    text_attr: 0x07,
+                };
+                let pid = NEXT_PID.fetch_add(1, Ordering::Relaxed);
+                let mut proc =
+                    Process::new_user(pid, name, aspace, loaded.entry, entry_rsp, startup);
+                proc.parent_pid = parent_pid;
+                Ok(proc)
+            } else {
+                Err(-ENOEXEC)
+            }
+        })();
+
+        let mut proc = match built {
+            Ok(p) => p,
+            Err(e) => {
+                if let Some(hs) = stdio.take() {
+                    release_stdio(hs);
+                }
+                return Err(e);
+            }
+        };
+        if let Some(hs) = stdio.take() {
+            proc.install_stdio(hs);
+        }
+        let pid = proc.pid;
+        if scheduler::spawn_user_process(proc).is_err() {
+            return Err(-ENOMEM);
+        }
+        Ok(pid)
     }
 
     // -----------------------------------------------------------------
@@ -1102,6 +1395,117 @@ impl Process {
         } else {
             self.win_last_error = ERR_NO_MORE_FILES;
             Ok(None)
+        }
+    }
+}
+
+fn map_errno(e: MapError) -> i64 {
+    match e {
+        MapError::OutOfFrames => -ENOMEM,
+        MapError::AlreadyMapped | MapError::InvalidAddress => -EINVAL,
+        MapError::NotMapped => -ENOMEM,
+        MapError::ParentIsHugePage | MapError::KernelReserved => -EPERM,
+    }
+}
+
+fn elf_errno(e: ElfError) -> i64 {
+    match e {
+        ElfError::Map(m) => map_errno(m),
+        _ => -ENOEXEC,
+    }
+}
+
+fn release_stdio(hs: [Handle; 3]) {
+    for h in hs {
+        h.release();
+    }
+}
+
+fn join_cmdline(argv: &[String], fallback: &str) -> String {
+    if argv.is_empty() {
+        let mut s = String::from("\"");
+        s.push_str(fallback);
+        s.push('"');
+        return s;
+    }
+    let mut s = String::from("\"");
+    s.push_str(&argv[0]);
+    s.push('"');
+    for a in &argv[1..] {
+        s.push(' ');
+        s.push_str(a);
+    }
+    s
+}
+
+/// Lay out the SysV-style startup stack for a Zeybros ELF:
+///
+/// ```text
+/// rsp -> argc, argv[0..argc], NULL, envp[0..envc], NULL
+/// ```
+///
+/// Strings live above the pointer table (higher addresses), below the
+/// initial stack top. Returns the aligned address of `argc`.
+fn setup_elf_stack(
+    aspace: &AddressSpace,
+    stack_top: u64,
+    argv: &[String],
+    envp: &[String],
+) -> Result<u64, MapError> {
+    const STACK_BASE: u64 = crate::address_space::USER_STACK_TOP - crate::address_space::USER_STACK_SIZE;
+    if argv.len() > 128 || envp.len() > 128 {
+        return Err(MapError::InvalidAddress);
+    }
+    let mut sp = stack_top;
+    let mut push_string = |bytes: &[u8]| -> Result<u64, MapError> {
+        let need = bytes.len() as u64 + 1;
+        let remaining = sp.checked_sub(STACK_BASE).ok_or(MapError::InvalidAddress)?;
+        if need > remaining {
+            return Err(MapError::InvalidAddress);
+        }
+        sp -= need;
+        aspace.write_bytes(sp, bytes);
+        aspace.write_bytes(sp + bytes.len() as u64, &[0]);
+        Ok(sp)
+    };
+
+    let mut env_ptrs = Vec::with_capacity(envp.len());
+    for e in envp {
+        env_ptrs.push(push_string(e.as_bytes())?);
+    }
+    let mut arg_ptrs = Vec::with_capacity(argv.len());
+    for a in argv {
+        arg_ptrs.push(push_string(a.as_bytes())?);
+    }
+
+    let table_len = 8 * (1 + arg_ptrs.len() + 1 + env_ptrs.len() + 1);
+    let unaligned = sp
+        .checked_sub(table_len as u64)
+        .ok_or(MapError::InvalidAddress)?;
+    let table_sp = unaligned & !15;
+    if table_sp < STACK_BASE {
+        return Err(MapError::InvalidAddress);
+    }
+
+    let mut table = Vec::with_capacity(table_len);
+    table.extend_from_slice(&(arg_ptrs.len() as u64).to_le_bytes());
+    for p in arg_ptrs {
+        table.extend_from_slice(&p.to_le_bytes());
+    }
+    table.extend_from_slice(&0u64.to_le_bytes());
+    for p in env_ptrs {
+        table.extend_from_slice(&p.to_le_bytes());
+    }
+    table.extend_from_slice(&0u64.to_le_bytes());
+    aspace.write_bytes(table_sp, &table);
+    Ok(table_sp)
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let handles = core::mem::take(&mut self.handles);
+        for (_, h) in handles {
+            h.release();
         }
     }
 }

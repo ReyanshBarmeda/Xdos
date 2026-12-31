@@ -20,7 +20,7 @@ use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
-pub const VERSION: &str = "0.4.1";
+pub const VERSION: &str = "0.5.0";
 
 #[derive(Clone)]
 pub struct LocalState {
@@ -216,7 +216,7 @@ fn render_custom_prompt(fmt: &str, session: &ShellSession) -> String {
                 '_' => out.push_str("\r\n"),
                 't' | 'T' => out.push_str(&rtc::now().time_hms()),
                 'd' | 'D' => out.push_str(&rtc::now().date_mdy()),
-                'v' | 'V' => out.push_str("Xdos [Version 0.4.1]"),
+                'v' | 'V' => out.push_str("Xdos [Version 0.5.0]"),
                 'a' | 'A' => out.push('&'),
                 'c' | 'C' => out.push('('),
                 'f' | 'F' => out.push(')'),

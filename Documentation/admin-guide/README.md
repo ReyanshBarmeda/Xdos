@@ -1,34 +1,42 @@
 Xdos: getting started
 =====================
 
-Xdos is an independent, from-scratch x86_64 operating system. Hand-written
-assembly takes the CPU from the 32-bit protected mode a Multiboot2 loader
-hands it, through page table setup, into 64-bit long mode, then calls into
-a `no_std` Rust kernel that owns everything from there.
+Xdos is an independent, from-scratch x86_64 operating system, developed as
+a layered stack: **Xdos** is the kernel (ring 0) and **Zeybros** is the OS
+and userland layer on top. Hand-written assembly takes the CPU from the
+32-bit protected mode a Multiboot2 loader hands it, through page table
+setup, into 64-bit long mode, then calls into a `no_std` Rust kernel that
+owns everything from there.
 
 Xdos is developed as a real operating system, not a hobby or toy project:
 releases are versioned, built from tagged commits, tested under BIOS and
-UEFI firmware as well as VirtualBox, and documented with checksums and
-problem/fix notes.
+UEFI firmware, and documented with checksums and problem/fix notes.
 
 No `bootloader` crate, no `bootimage`, and zero crates.io dependencies: the
 spinlock, VGA driver, serial driver, IDT, GDT, PIC, PIT, keyboard, mouse,
-frame allocator, 64 GiB direct map, page mapper, heap, VFS, shell engine,
-GUI toolkit, applications, a PE32+ `.exe` loader and a ring-3 user mode are
-all here in readable form. GRUB does the Multiboot2 loading and draws a
-branded Xdos boot menu; the assembly and linker script do the rest.
+frame allocator, 64 GiB direct map, page mapper, heap, VFS, channels,
+display/input subsystems, a PE32+ `.exe` loader, a ring-3 user mode, the
+temporary in-kernel desktop, shell engine, GUI toolkit and applications are
+all here in readable form. GRUB does the Multiboot2 loading (kernel plus
+the `XINITRD1` initrd module) and draws a branded Xdos boot menu; the
+assembly and linker script do the rest.
 
 On boot the kernel runs a self-test (breakpoint exception, heap
 alloc/free/realloc, page translation, timer tick check), prints the PCI
-device list, brings up the framebuffer and GUI, shows a short graphical boot
-splash, spawns tasks (a desktop compositor or a text-mode shell fallback,
-plus two counter tasks), and starts the preemptive scheduler. With a usable
-linear framebuffer the desktop appears: wallpaper, desktop icons, top panel
-with Start button and taskbar, start menu, windows, nine apps/games, and a
-Windows-style dark **Terminal** with a cmd.exe-style shell that can manage
-the in-memory filesystem and load/run PE32+ console executables such as the
-bundled `hello.exe`. User tasks own per-task kernel stacks, are preempted
-by the timer, and faults in ring 3 terminate only the faulting process.
+device list, brings up the framebuffer, display backbuffer and GUI, shows a
+short graphical boot splash, mounts the initrd, spawns `/bin/zeybros-smoke`
+as pid 2 (a ring-3 ABI self-test of 103 checks), then spawns tasks (a
+desktop compositor or a text-mode shell fallback, plus two counter tasks)
+and starts the preemptive scheduler. With a usable linear framebuffer the
+desktop appears: wallpaper, desktop icons, top panel with Start button and
+taskbar, start menu, windows, nine apps/games, and a Windows-style dark
+**Terminal** with a cmd.exe-style shell that can manage the in-memory
+filesystem and load/run PE32+ console executables such as the bundled
+`hello.exe`. User tasks own per-task kernel stacks, are preempted by the
+timer, and faults in ring 3 terminate only the faulting process. The
+in-kernel desktop is temporary and will move to ring 3 as Zeybros Desktop
+in the next release; the `minimal` kernel profile already compiles it out
+entirely.
 
 
 Repository layout
@@ -38,20 +46,25 @@ The repository is a Cargo workspace (`.cargo/config.toml` selects the
 `x86_64-xdos` target and `build-std`) with a strict kernel/userland split:
 
 - `kernel/` - the Xdos kernel package (`xdos`): `kernel/boot/*.S`, the
-  linker script, `kernel/x86_64-xdos.json` and `kernel/src/`.
-- `zeybros/` - Zeybros, the userland OS built on Xdos. Currently only
-  `zeybros/abi/` (`zeybros-abi`) exists: the syscall numbers and shared
-  error codes, re-exported by `kernel/src/syscall.rs`. Runtime, desktop
-  shell and apps move here in later milestones; today `kernel/src/gui/`,
-  `kernel/src/apps/` and `kernel/src/cmd/` still implement the in-kernel
-  desktop.
+  linker script, `kernel/x86_64-xdos.json` and `kernel/src/`. Cargo
+  features `compat` (default; temporary in-kernel desktop) and `minimal`
+  (kernel + ABI + initrd self-test only) select the build profile.
+- `zeybros/` - Zeybros, the OS/userland layer built on Xdos:
+  `zeybros/abi/` (`zeybros-abi`: canonical syscall numbers, errno values
+  and `#[repr(C)]` ABI types) and `zeybros/smoke/` (`zeybros-smoke`: the
+  `no_std` ring-3 ELF self-test packed into the boot initrd). Runtime,
+  desktop shell and apps move here in later milestones; today
+  `kernel/src/gui/`, `kernel/src/apps/` and `kernel/src/cmd/` still
+  implement the temporary in-kernel desktop in the `compat` profile.
 - `distro/` - `grub.cfg` and the generated GRUB theme (`distro/theme/`),
   staged into the ISO under `/boot/grub/`.
 - `assets/`, `tools/`, `Documentation/` - font, test executables and
-  screenshots; generators for the GRUB theme and `.exe` fixtures; docs.
+  screenshots; generators for the GRUB theme, `.exe` fixtures and the
+  `XINITRD1` initrd (`tools/make-initrd.py`); docs.
 
 Root `Cargo.toml` defines the workspace and both build profiles; member
-manifests live in `kernel/Cargo.toml` and `zeybros/abi/Cargo.toml`.
+manifests live in `kernel/Cargo.toml`, `zeybros/abi/Cargo.toml` and
+`zeybros/smoke/Cargo.toml`.
 
 
 Boot flow
@@ -59,9 +72,10 @@ Boot flow
 
 1. GRUB2 loads the themed menu from `distro/grub.cfg` and `distro/theme/`
    (1024x768 styled background, framed menu, countdown bar, Graphical
-   Desktop / Reboot / Shut Down entries, current menu label *Xdos OS 0.4.1 -
+   Desktop / Reboot / Shut Down entries, current menu label *Xdos OS 0.5.0 -
    Graphical Desktop*). The menu times out after 5 seconds.
-2. GRUB loads `/boot/xdos.bin` as a Multiboot2 image. The kernel header asks
+2. GRUB loads `/boot/xdos.bin` as a Multiboot2 image and
+   `/boot/zeybros.initrd` as `module2`. The kernel header asks
    for a 1024x768 framebuffer with no fixed colour depth; GRUB selects the
    nearest supported mode (24 or 32 bpp on typical BIOS VBE and UEFI GOP
    firmware, 16 bpp also supported by the kernel).
@@ -69,15 +83,19 @@ Boot flow
    `XDOS-BOOT-ERROR: code ...` on COM1 if a prerequisite is missing),
    identity-maps the first 1 GiB, builds a 64 GiB higher-half direct map of
    physical memory at `0xFFFF_8000_0000_0000`, enables PAE + long mode +
-   paging, and jumps to 64-bit code. The kernel initialises GDT/TSS, IDT,
-   PIC, PIT, memory, heap, VFS, IPC, drivers, mouse, RTC, framebuffer, GUI
-   subsystem and networking stub.
+   paging, and jumps to 64-bit code. The kernel snapshots its root L4,
+   initialises GDT/TSS, IDT, PIC, PIT, memory (reserving initrd modules),
+   heap, VFS + initrd, IPC, drivers, mouse, RTC, framebuffer, display
+   backbuffer, input queue, GUI subsystem and networking stub.
 4. After interrupts are enabled and the self-test passes, the kernel draws
-   the graphical boot splash, then spawns the desktop task and hands off to
-   the preemptive scheduler. If no drawable linear framebuffer is usable,
-   it spawns the text-mode shell task instead. Every task gets its own
-   16 KiB kernel stack, and ring-3 tasks are scheduled round-robin with
-   kernel tasks.
+   the graphical boot splash, spawns `/bin/zeybros-smoke` as pid 2 when the
+   initrd mounted it, then (in the `compat` profile) spawns the desktop task
+   and hands off to the preemptive scheduler. If no drawable linear
+   framebuffer is usable, it spawns the text-mode shell task instead. Every
+   task gets its own 16 KiB kernel stack, FPU state is saved/restored across
+   switches, and ring-3 tasks are scheduled round-robin with kernel tasks
+   plus block/wake on child exit, channel I/O and input events. In the
+   `minimal` profile only the ring-3 self-test task is spawned.
 
 
 Prerequisites
@@ -97,12 +115,12 @@ Linux is the easiest environment to build and run Xdos on:
 - QEMU - `apt install qemu-system-x86` (and `ovmf` for UEFI testing)
 - Python 3 is optional: it regenerates the GRUB theme assets with
   `python tools/gen-grub-theme.py`, rebuilds the demo PE executable with
-  `python tools/make-demo-exe.py`, and builds the development regression
-  fixtures with `python tools/make-test-exes.py`. The generated PNGs,
-  `theme.txt` and `assets/exe/*.exe` are checked into the repository; the
-  test fixtures are compiled into ramfs only when the `test-fixtures` Cargo
-  feature is enabled (`build-windows.ps1 -TestFixtures`), never in release
-  ISOs.
+  `python tools/make-demo-exe.py`, builds the development regression
+  fixtures with `python tools/make-test-exes.py`, and packs the initrd
+  with `python tools/make-initrd.py`. The generated PNGs, `theme.txt` and
+  `assets/exe/*.exe` are checked into the repository; the test fixtures are
+  compiled into ramfs only when the `test-fixtures` Cargo feature is enabled
+  (`build-windows.ps1 -TestFixtures`), never in release ISOs.
 
 On Windows, see the "Windows build" section below.
 
@@ -119,12 +137,18 @@ Build and run on Linux
     make clean
 
 The build assembles `kernel/boot/*.S`, compiles the Rust static library with
-`cargo -Zjson-target-spec build --release -p xdos`, links the Multiboot2 ELF with
-`kernel/boot/linker.ld`, and builds `build/xdos.iso` with `grub-mkrescue`. The ISO
-tree contains `/boot/xdos.bin`, `/boot/grub/grub.cfg` and the copied
-`/boot/grub/theme/` assets; `grub-mkrescue` supplies its own GRUB core and
-`unicode.pf2` font. The demo `hello.exe` is embedded into the kernel (ramfs)
-via `include_bytes!`, so it needs no separate staging step.
+`cargo -Zjson-target-spec build --release -p xdos` (default `compat`
+profile), links the Multiboot2 ELF with `kernel/boot/linker.ld`, builds the
+ring-3 `zeybros-smoke` ELF and packs it into `build/zeybros.initrd` with
+`tools/make-initrd.py`, then builds `build/xdos.iso` with `grub-mkrescue`.
+The ISO tree contains `/boot/xdos.bin`, `/boot/zeybros.initrd`,
+`/boot/grub/grub.cfg` and the copied `/boot/grub/theme/` assets;
+`grub-mkrescue` supplies its own GRUB core and `unicode.pf2` font. The demo
+`hello.exe` is embedded into the kernel (ramfs) via `include_bytes!`, so it
+needs no separate staging step. For the kernel-only `minimal` profile
+install `zeybros.initrd` alongside the kernel built with
+`cargo -Zjson-target-spec build --release -p xdos --no-default-features
+--features xdos/minimal` (the Windows script exposes this as `-Minimal`).
 
 Expected serial output (QEMU BIOS, 1024x768x24 VBE)::
 
@@ -142,7 +166,8 @@ Expected serial output (QEMU BIOS, 1024x768x24 VBE)::
     [ ok ] frame allocator: 261628 KiB usable, 4152 KiB in use
     [ ok ] kernel heap: 2048 KiB mapped
     [ ok ] syscalls enabled (amd64 syscall/sysret)
-    [ ok ] VFS (ramfs) mounted (7 files, 12/25/2026)
+    [ ok ] VFS (ramfs) mounted (7 files, 12/31/2026)
+    [ ok ] initrd: 1 files (23 KiB) mounted
     [ ok ] IPC queue (32 slots)
     [ ok ] driver framework ready
     [ ok ] PCI: 6 device(s)
@@ -154,18 +179,30 @@ Expected serial output (QEMU BIOS, 1024x768x24 VBE)::
            00:03.0 8086:100e class 02/00
     [ ok ] PS/2 mouse enabled (polled, IntelliMouse wheel: yes)
     [ ok ] framebuffer 1024x768 @ 0xfd000000 pitch 3072 bpp 24
+    [ ok ] display backbuffer 1024x768 XRGB8888 (3072 KiB, 768 frames)
     [ ok ] GUI compositor: desktop, windows, 9 apps/games
     [ ok ] net layer stub (no NIC bound)
     [ ok ] interrupts enabled
     EXCEPTION: BREAKPOINT at 0x...
     [ ok ] self-test passed
     [ ok ] timer ticking (5 ticks in ~50 ms)
-    [ ok ] 3 tasks spawned, handing off to scheduler
+    [ ok ] zeybros-smoke spawned as pid 2
+    [ ok ] 4 tasks spawned, handing off to scheduler
     [task A] tick 0
     [task B] tick 0
     [task A] tick 1
     [task B] tick 1
     ...
+    [zeybros-smoke] start
+    ...
+    [zeybros-smoke] PASS checks=103 passed=103 failed=0
+    [xdos] user process exited with code 0
+
+The smoke suite's deliberately faulting `--fault` child also logs
+`[xdos] user process fault (pid 7, ...): page fault at 0x10 ...`; the
+suite keeps running. In the `minimal` profile the log instead has
+`minimal profile: no in-kernel desktop, apps or shell` and
+`1 tasks spawned`.
 
 The same early boot log is mirrored into the framebuffer console until the
 boot splash disables the mirror, then the desktop takes over. `println!`
@@ -200,25 +237,30 @@ A standalone Windows build script is included:
 
 ::
 
-    .\build-windows.ps1 all                 # assemble + cargo build + link + ISO + headless QEMU boot
+    .\build-windows.ps1 all                 # assemble + cargo build + link + initrd + ISO + headless QEMU boot
     .\build-windows.ps1 build               # kernel ELF only (build\xdos.bin)
-    .\build-windows.ps1 iso                 # kernel ELF + bootable ISO (build\xdos.iso)
+    .\build-windows.ps1 iso                 # kernel ELF + ring-3 initrd + bootable ISO (build\xdos.iso)
+    .\build-windows.ps1 iso -Minimal        # kernel-only profile: no in-kernel desktop, apps or shell
     .\build-windows.ps1 iso -TestFixtures   # DEV ONLY: ISO that also embeds the regression .exe fixtures
     .\build-windows.ps1 run                 # boot existing ISO and print serial log tail
     .\build-windows.ps1 clean               # remove build\ and target\
 
-Release ISOs are built **without** `-TestFixtures`. The switch enables
-Cargo feature `test-fixtures`, which embeds eleven regression fixtures
-from `tools/make-test-exes.py` into ramfs: `reloc.exe`, `bigbss.exe`,
-`memapi.exe`, `crash.exe`, `spin.exe`, `console.exe`, `stdin.exe`,
-`envcwd.exe`, `fileapi.exe`, `find.exe` and `clock.exe`. The release ISO
-embeds only `hello.exe` (verified: none of the fixture names appear in the
-release kernel).
+Release ISOs are built **without** `-TestFixtures` and **without**
+`-Minimal`. `-TestFixtures` enables the Cargo feature `test-fixtures`, which
+embeds eleven regression fixtures from `tools/make-test-exes.py` into ramfs:
+`reloc.exe`, `bigbss.exe`, `memapi.exe`, `crash.exe`, `spin.exe`,
+`console.exe`, `stdin.exe`, `envcwd.exe`, `fileapi.exe`, `find.exe` and
+`clock.exe`. The release ISO embeds only `hello.exe` (verified: none of the
+fixture names appear in the release kernel). `-Minimal` selects
+`--no-default-features --features xdos/minimal`; the release ISO keeps the
+default `compat` profile.
 
 It uses the `nightly-x86_64-pc-windows-gnu` host toolchain, Zig's bundled
 Clang (`pip install ziglang`) for `kernel/boot/*.S`, `rust-lld` for linking, and an
 Alpine WSL distro with `grub`, `grub-bios`, `xorriso`, `mtools` and
-`qemu-system-x86_64` for the ISO and boot test. The script copies
+`qemu-system-x86_64` for the ISO and boot test. The script also builds
+`zeybros-smoke`, packs `build/zeybros.initrd` with `tools/make-initrd.py`
+and copies it into the ISO as `/boot/zeybros.initrd`. The script copies
 `distro/theme/` into the ISO alongside `distro/grub.cfg`. `hello.exe` is
 embedded in the kernel binary, so the Windows build path needs no extra
 staging for it. See `Documentation/process/changes.md` for the full setup.
@@ -231,38 +273,42 @@ Download the latest ISO from the releases page:
 
     https://github.com/ReyanshBarmeda/Xdos/releases
 
-The current release is **v0.4.1** (`xdos-v0.4.1.iso`, 33,751,040 bytes,
-SHA-256 `840fe80400785226405626ac080b51bb10d34295f8b0c56920fc239b3ae6c236`).
-It adds real Win32 console and file APIs for PE32+ programs: 50
+The current release is **v0.5.0** (`xdos-v0.5.0.iso`, 35,434,496 bytes,
+SHA-256 `543fa9c1694228e5857b94bb560de4ccc682d663ae9f3622dfe25df5cc384dca`).
+It finishes the kernel foundation for the Zeybros layer: workspace split
+into `kernel/` (Xdos) and `zeybros/` (`zeybros-abi` + ring-3
+`zeybros-smoke`), per-process handle tables, native `spawn`/`wait`/`kill`
+for ELF64 and PE32+, 64 KiB full-duplex byte channels, `mmap`/`mprotect`/
+`munmap`, a shared XRGB8888 display backbuffer with clipped damage
+presentation, a keyboard/mouse input event queue, an `XINITRD1` boot initrd
+loaded as Multiboot2 `module2`, a 103-check ring-3 ABI self-test that runs
+at boot, the kernel-root L4 snapshot fix for ring-3 spawn double faults,
+FPU context switching, and `compat` (default) vs `minimal` (no in-kernel
+desktop/apps/shell) kernel profiles. It carries all of v0.4.1: 50
 `KERNEL32.DLL` imports (console I/O, modes and text attributes, command
 line, environment, current directory, module path, `CreateFileA/W`/
 `ReadFile`/`WriteFile`/`SetFilePointer`/`GetFileSize`/`CloseHandle`,
 file attributes/delete/mkdir, `FindFirstFileA`/`FindNextFileA`/`FindClose`,
 last error, ticks, QPC, `Sleep`, system/local time), per-process Win32
 state, command-line arguments, live blocking Terminal stdin and six-argument
-Win64 call thunks. It carries all of v0.4.0 (Windows-style dark Terminal
-with scrollback/selection/paste, history/Tab/wheel/resize and async jobs;
-cmd.exe-style shell with pipelines/chains/redirection, wildcards, env/cwd/
-errorlevel, `set`/`set /a`/`set /p`, built-ins and batch language;
-hierarchical VFS v2 with attributes, RTC timestamps and Files/Notepad
-upgrades; draggable/maximizable windows and IntelliMouse wheel) and the
-older releases' features; 0.4.1 branding/screenshots. See
-[`../../RELEASE.md`](../../RELEASE.md) for the full API table, problem/fix
-notes and verification matrix.
+Win64 call thunks, plus v0.4.0's Terminal, shell, hierarchical VFS and
+desktop. See [`../../RELEASE.md`](../../RELEASE.md) for the full ABI table,
+problem/fix notes and verification matrix.
 
-Release **v0.4.0** was the Terminal, cmd.exe shell and in-memory filesystem
-release; **v0.3.2** was the 64 GiB memory, preemption and PE loader release
-(fault isolation, sparse/relocatable loader, 8 imports, heap/`VirtualAlloc`,
-VirtualBox and COM1 boot diagnostics); **v0.3.1** was the positioning/
-branding patch; **v0.3.0** added the first PE32+ `.exe` loader, Win64 thunks,
-demo `hello.exe`, shell `run <file.exe>` and ring-3/scheduler/syscall fixes;
+Release **v0.4.1** was the Win32 console and file APIs release; **v0.4.0**
+was the Terminal, cmd.exe shell and in-memory filesystem release; **v0.3.2**
+was the 64 GiB memory, preemption and PE loader release (fault isolation,
+sparse/relocatable loader, 8 imports, heap/`VirtualAlloc`, VirtualBox and
+COM1 boot diagnostics); **v0.3.1** was the positioning/branding patch;
+**v0.3.0** added the first PE32+ `.exe` loader, Win64 thunks, demo
+`hello.exe`, shell `run <file.exe>` and ring-3/scheduler/syscall fixes;
 **v0.2.1** was the previous fixed patch (faster circle/shadow rendering);
 **v0.2.0** was the first fixed release; **v0.1.0** is marked FAILED
 (unbootable in VirtualBox) and should not be used.
 
 Boot in QEMU (BIOS/VBE):
 
-    qemu-system-x86_64 -cdrom xdos-v0.4.1.iso -m 256M
+    qemu-system-x86_64 -cdrom xdos-v0.5.0.iso -m 256M
 
 Add `-serial stdio` to mirror COM1 output to your terminal, or use `-m 2G`
 to test the allocator with 2 GiB of RAM.
@@ -273,22 +319,22 @@ Boot in QEMU with UEFI (OVMF) using q35 and pflash firmware:
     qemu-system-x86_64 -machine q35 -m 256M \
         -drive if=pflash,format=raw,readonly=on,file=/usr/share/qemu/edk2-x86_64-code.fd \
         -drive if=pflash,format=raw,file=ovmf-vars.fd \
-        -cdrom xdos-v0.4.1.iso -net none
+        -cdrom xdos-v0.5.0.iso -net none
 
 Boot in VirtualBox (BIOS): use a fresh 64-bit VM (`Other_64`) with PAE and
 long mode enabled, 1024 MB RAM, 42 MB VRAM, VBoxVGA graphics, the default
-PS/2 mouse, and `xdos-v0.4.1.iso` attached as an optical drive. This
-configuration was verified with VirtualBox 7.2.14 r174565. If the VM shows
-a black screen, route COM1 to a file and check for `XDOS-BOOT-ERROR: code 2`
-(long mode disabled in the VM); virtual hardware acceleration is not
-required. Example commands:
+PS/2 mouse, and `xdos-v0.5.0.iso` attached as an optical drive. This
+configuration was verified with VirtualBox 7.2.14 r174565 for v0.4.1 but
+was not re-run for v0.5.0. If the VM shows a black screen, route COM1 to a
+file and check for `XDOS-BOOT-ERROR: code 2` (long mode disabled in the
+VM); virtual hardware acceleration is not required. Example commands:
 
     VBoxManage createvm --name xdos --ostype Other_64 --register
     VBoxManage modifyvm xdos --memory 1024 --vram 42 --graphicscontroller vboxvga \
         --x86-pae=on --x86-long-mode=on --boot1 dvd --boot2 none
     VBoxManage storagectl xdos --name IDE --add ide
     VBoxManage storageattach xdos --storagectl IDE --port 1 --device 0 \
-        --type dvddrive --medium xdos-v0.4.1.iso
+        --type dvddrive --medium xdos-v0.5.0.iso
     VBoxManage modifyvm xdos --uart1 0x3F8 4 --uartmode1 file /tmp/xdos-serial.log
     VBoxManage startvm xdos --type headless
 
@@ -313,7 +359,7 @@ Using the desktop
 - **Games**: Snake (arrows/WASD), Pong (mouse moves paddle; click or keys
   serve), Tic-Tac-Toe (click a cell or press 1-9; `R` restarts; minimax
   CPU), 2048 (arrows/WASD to slide; `R` / New Game button restarts).
-- **Terminal**: opens with `Xdos [Version 0.4.1]` and
+- **Terminal**: opens with `Xdos [Version 0.5.0]` and
   `admin@xdos:~$ `. Type `help` for the command list. Try `ver`, `dir`,
   `cd Documents`, `tree`, `type readme.txt`, `echo hello > out.txt`,
   `set /a x=41` then `set /a x+=1`, `systeminfo`, `tasklist`, `date`,
@@ -365,70 +411,45 @@ output.
 Verification status
 -------------------
 
-Verified for **v0.4.1** with `rustc 1.102.0-nightly (09a4ad6b6 2026-12-16)`:
+Verified for **v0.5.0** with `rustc 1.102.0-nightly (09a4ad6b6 2026-12-16)`:
 
-- The kernel library builds warning-free, links with `kernel/boot/linker.ld`, and
-  produces a bootable 33,751,040-byte ISO with `grub-mkrescue` (release
-  build without `-TestFixtures`). The release kernel contains no fixture
-  names (checked in `build/xdos.bin`; only `hello.exe` is present), contains
-  `Xdos [Version 0.4.1]` and no `0.4.0` string.
-- **QEMU BIOS (i440FX + VGA VBE), 256M, release ISO**: theme menu with 0.4.1
-  label/tagline/background at 1024x768; kernel boots with `framebuffer
-  1024x768 @ 0xfd000000 pitch 3072 bpp 24`, `frame allocator: 261628 KiB
-  usable, 4152 KiB in use`, `kernel heap: 2048 KiB mapped`, `VFS (ramfs)
-  mounted (7 files, 12/25/2026)` and `PS/2 mouse enabled (polled,
-  IntelliMouse wheel: yes)`. Desktop (0.4.1 watermark), start menu (0.4.1
-  header), Terminal (`Xdos [Version 0.4.1]`, `ver`, `dir /b`, `hello.exe`
-  with exit 0, `mem` -> 261628 KiB usable / 6292 KiB in use / 255336 KiB
-  free), Files/Notepad/Calculator stack, About (Version 0.4.1, 6292 KiB in
-  use / 261628 KiB usable, 2048 KiB kernel heap), Tic-Tac-Toe and 2048 were
-  captured as screenshots; serial log has self-test pass, scheduler ticks
-  and no fault/panic.
-- **QEMU BIOS, 2G, release ISO**: allocator reports `2096636 KiB usable,
-  4152 KiB in use`; kernel heap 2048 KiB, VFS 7 files, mouse wheel yes,
-  framebuffer 1024x768 @ 0xfd000000 24 bpp, desktop compositor; `mem`
-  reports 2090344 KiB free and `hello.exe` exits 0; clean serial log.
-- **QEMU UEFI (q35 + OVMF), 256M, release ISO**: GOP framebuffer `1024x768
-  @ 0x80000000 pitch 3072 bpp 24`, allocator `255756 KiB usable, 4156 KiB in
-  use`, 5 PCI devices, mouse wheel yes; desktop 0.4.1 and Terminal
-  (`ver`, `hello.exe`, `mem`) captured as screenshots. Terminal `hello.exe`
-  printed the hello line and COM1 logged `Hello from a PE32+ Windows
-  executable running on Xdos!` and `[xdos] user process exited with code 0`;
-  clean serial log.
-- **VirtualBox 7.2.14 r174565, BIOS, 1024 MB RAM / 42 MB VRAM, release ISO**:
-  VBoxVGA framebuffer `1024x768 @ 0xe0000000 pitch 4096 bpp 32`, allocator
-  `1048124 KiB usable, 4152 KiB in use`, kernel heap 2048 KiB, 7 PCI
-  devices, mouse wheel yes, VFS 7 files (12/26/2026); the 0.4.1 desktop was
-  verified with a VirtualBox screenshot at 1024x768, and the serial log shows
-  the self-test, scheduler handoff and ticking counter tasks with no fault or
-  panic. Interactive Terminal runs were not driven inside VirtualBox.
-- **Fixture build (QEMU BIOS 256M, `-TestFixtures`, dev ISO, 18 VFS files,
-  4196 KiB in use)**: `console.exe` (`console-ok`, `w41-a`, `wide-ok`,
-  green `attr-green`, `console-ok`), `envcwd.exe` (`cmda`/`cmdw`,
-  `envA:hello-env`, `envW:wide-env`, `cwdA:/home/admin`,
-  `mod:/home/admin/envcwd.exe`, `envcwd-ok`), `fileapi.exe`
-  (`file:hXllo-v041`, `fileapi-ok`; shell `type f41.txt` -> `hXllo-v041`,
-  `type f41w.txt`, `v41dir/inner.txt` -> `inner`), `find.exe` (`f41.txt`,
-  `f41w.txt`, `notes.txt`, `readme.txt`, `readme.txt`, `welcome.txt`,
-  `Documents`, `find-ok`), `clock.exe` (`clock-ok`), and `stdin.exe`
-  (redirected via `< notes.txt`, plus live Terminal runs: `alpha`/`beta` ->
-  `stdin-a:alpha`/`stdin-b:beta` exit 0; `part` + Ctrl+C -> errorlevel 130)
-  all passed. Regressions `hello.exe`, `reloc.exe`, `bigbss.exe`,
-  `memapi.exe` exited 0; `crash.exe` logged the ring-3 page fault and the
-  shell continued; `spin.exe` printed `spin-start` ... `spin-done` and
-  exited 0.
-- The v0.3.0 `scheduler::start` interrupt-masking handoff fix remains in
-  place; v0.4.1 BIOS 256M, BIOS 2G, UEFI and VirtualBox boots all reached
-  the scheduler cleanly.
+- The kernel library and `zeybros-smoke` build warning-free and produce a
+  bootable 35,434,496-byte ISO with `grub-mkrescue` (release build without
+  `-TestFixtures`, default `compat` profile). `build/zeybros.initrd` is
+  24,182 bytes (1 file, `/bin/zeybros-smoke`). `build/xdos.bin` contains
+  `Xdos [Version 0.5.0]`, `Xdos 0.5.0` and `Version 0.5.0`, no `0.4.1`
+  string, no fixture `.exe` names, and `hello.exe`.
+- **QEMU BIOS (i440FX + VGA VBE), 256M, release ISO**: VFS 7 files, initrd
+  mounted, 1024x768 24 bpp framebuffer, display backbuffer 3072 KiB,
+  desktop compositor boots, `zeybros-smoke` runs as pid 2 and prints
+  `PASS checks=103 passed=103 failed=0`, the PE child prints the hello line
+  and exits 0, and the deliberate `--fault` child is logged as a ring-3
+  page fault while the suite continues. The screendump shows the 0.5.0
+  desktop with the 0.5.0 watermark; no panic or double fault.
+- **QEMU BIOS, 2G, release ISO**: `2096636 KiB usable`, VFS 7 files, initrd
+  mounted, display backbuffer, desktop compositor, smoke
+  `PASS checks=103 passed=103 failed=0`.
+- **QEMU UEFI (q35 + OVMF), 256M, release ISO**: GOP framebuffer
+  1024x768 @ 0x80000000, `255756 KiB usable`, 5 PCI devices, initrd
+  mounted, smoke `PASS checks=103 passed=103 failed=0`.
+- **Minimal profile (`iso -Minimal`, QEMU BIOS 256M)**: `minimal profile:
+  no in-kernel desktop, apps or shell`, `1 tasks spawned`, initrd mounted,
+  smoke `PASS checks=103 passed=103 failed=0`; no desktop.
+- **Fixtures build (`iso -TestFixtures`, QEMU BIOS 256M)**: VFS 18 files,
+  initrd mounted, compat desktop boots, smoke `PASS checks=103
+  passed=103 failed=0`. The fixture executables were not re-driven
+  interactively for this release.
+- **Not tested for v0.5.0:** VirtualBox, interactive Terminal/GUI input
+  automation, and the `Makefile` Linux build path (the Windows/WSL
+  `build-windows.ps1` path and the final ISO were used).
 
-The **v0.4.1** release ISO checksum matches the published GitHub asset
+The **v0.5.0** release ISO checksum matches the published GitHub asset
 digest recorded in [`RELEASE.md`](../../RELEASE.md), which also has the
-full v0.4.1 problem/fix list, the 50-API compatibility table and the
-verification matrix. The **v0.4.0** ISO was the Terminal/shell/VFS release;
-the **v0.3.2** ISO was the 64 GiB memory/preemption/PE loader release;
-the **v0.3.1** ISO was the positioning/branding patch; the **v0.3.0** ISO
-added the first PE32+ `.exe` loader and ring-3 fixes; the **v0.2.1** ISO was
-the earlier fixed patch; the **v0.2.0** ISO was the first fixed release;
-the **v0.1.0** ISO is marked failed (unbootable in VirtualBox, no visible
-boot branding or desktop). Checksums and failure notes for all releases
-are kept in `RELEASE.md`.
+full v0.5.0 problem/fix list, native ABI table and verification matrix.
+The **v0.4.1** ISO was the Win32 console/file APIs release, **v0.4.0** the
+Terminal/shell/VFS release, **v0.3.2** the 64 GiB memory/preemption/PE
+loader release, **v0.3.1** the positioning/branding patch, **v0.3.0** the
+first PE32+ `.exe` loader, **v0.2.1** the earlier fixed patch, **v0.2.0**
+the first fixed release; **v0.1.0** is marked failed (unbootable in
+VirtualBox, no visible boot branding or desktop). Verification matrices
+and failure notes for all releases are kept in `RELEASE.md`.

@@ -30,13 +30,13 @@ static FIND_EXE: &[u8] = include_bytes!("../../../assets/exe/find.exe");
 static CLOCK_EXE: &[u8] = include_bytes!("../../../assets/exe/clock.exe");
 
 const README: &str = "\
-Welcome to Xdos 0.4.1!
+Welcome to Xdos 0.5.0!
 
-Xdos is an independent x86_64 operating system written from scratch in
-Rust (no_std). This release brings real Win32 console and file APIs to
-PE32+ programs: stdin/stdout, environment variables, current directory,
-file and folder management and basic wildcard search, inside the
-Windows-style dark Terminal and in-memory cmd.exe-style shell.
+Xdos is the independent x86_64 kernel written from scratch in Rust
+(no_std); Zeybros is the userland OS built on top of it. This release
+adds the per-process native syscall ABI, channels, a shared display
+backbuffer and input events for the upcoming ring-3 Zeybros Desktop,
+plus an initrd of ring-3 programs and a 103-check ABI self-test.
 
 Things to try in Terminal:
     help              list the built-in commands
@@ -65,7 +65,7 @@ This folder is stored in the in-memory filesystem (ramfs).
 ";
 
 const MOTD: &str = "\
-Xdos 0.4.1
+Xdos 0.5.0
 Welcome to the Xdos desktop.
 Try the new Terminal: help, dir, tree, type readme.txt, hello.exe
 ";

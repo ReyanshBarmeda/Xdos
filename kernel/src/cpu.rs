@@ -144,6 +144,19 @@ pub fn init_boot() {
     }
 }
 
+/// Save the x87/SSE state of the calling task into `ptr` (16-byte aligned
+/// 512-byte save area). Used by the scheduler around context switches.
+#[inline]
+pub unsafe fn fxsave(ptr: *mut u8) {
+    core::arch::asm!("fxsave64 [{}]", in(reg) ptr, options(nostack));
+}
+
+/// Restore x87/SSE state from a 16-byte aligned 512-byte save area.
+#[inline]
+pub unsafe fn fxrstor(ptr: *const u8) {
+    core::arch::asm!("fxrstor64 [{}]", in(reg) ptr, options(nostack));
+}
+
 /// Read CR2, which holds the faulting address after a page fault.
 #[inline]
 pub fn read_cr2() -> u64 {

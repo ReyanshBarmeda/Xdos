@@ -6,6 +6,7 @@
 //! carry creation/modification timestamps from the CMOS RTC and
 //! Windows-style attribute bits (read-only, hidden, system, archive).
 
+pub mod initrd;
 mod ramfs;
 
 use crate::rtc::{self, DateTime};

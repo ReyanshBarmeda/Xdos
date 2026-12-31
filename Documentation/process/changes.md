@@ -27,17 +27,20 @@ Linux requirements
   install OVMF (`ovmf` on Debian/Ubuntu); the firmware files used here are
   `/usr/share/qemu/edk2-x86_64-code.fd` and
   `/usr/share/qemu/edk2-i386-vars.fd`.
-- **Python 3** is optional. The GRUB theme generator
-  (`python3 tools/gen-grub-theme.py`), the demo PE builder
+- **Python 3** is required for the build now: `tools/make-initrd.py` packs
+  the versioned `zeybros-smoke` ELF into `build/zeybros.initrd` (both
+  `Makefile` and `build-windows.ps1` invoke it). It uses only the standard
+  library. The optional asset generators work the same way: the GRUB theme
+  generator (`python3 tools/gen-grub-theme.py`), the demo PE builder
   (`python3 tools/make-demo-exe.py`) and the regression fixture builder
   (`python3 tools/make-test-exes.py`) use only the standard library
   (`zlib`, `struct`) to write PNGs and PE32+ files, so Pillow, MinGW and
   other compilers are not required. Generated assets are committed
   (`distro/theme/`, `assets/exe/hello.exe` and the eleven fixture
-  executables), so a normal kernel build does not need Python. The
-  fixtures are embedded into ramfs only when the `test-fixtures` Cargo
-  feature is enabled (`build-windows.ps1 -TestFixtures`), never in release
-  ISOs.
+  executables), and only the theme needs regenerating when the version
+  changes. The fixtures are embedded into ramfs only when the
+  `test-fixtures` Cargo feature is enabled (`build-windows.ps1
+  -TestFixtures`), never in release ISOs.
 
 Build dependencies for the graphical desktop are the same as for the
 kernel: no extra crates, fonts packages or image libraries are used. The
@@ -66,26 +69,38 @@ The Makefile and `build-windows.ps1` both pass `-Zjson-target-spec`.
 Workspace layout (Xdos kernel + Zeybros userland)
 -------------------------------------------------
 
-The repository root is a Cargo workspace with two members:
+The repository root is a Cargo workspace with three members:
 
-- `kernel/` - package `xdos` (version 0.4.1 while the transition starts):
+- `kernel/` - package `xdos` version 0.5.0:
   `kernel/Cargo.toml`, `kernel/src/`, `kernel/boot/` (assembly and
-  `linker.ld`), and the target spec `kernel/x86_64-xdos.json`.
-- `zeybros/abi/` - package `zeybros-abi`, the `no_std` syscall-number and
-  error-code crate shared by the kernel and the future Zeybros userland.
-  `kernel/src/syscall.rs` re-exports it instead of defining its own
-  constants.
+  `linker.ld`), and the target spec `kernel/x86_64-xdos.json`. Cargo
+  features: `compat` (default; temporary in-kernel desktop, apps, shell and
+  command layer), `minimal` (kernel + native ABI + initrd self-test only)
+  and `test-fixtures` (dev-only fixture `.exe` embedding). `compat` and
+  `minimal` together is a compile error.
+- `zeybros/abi/` - package `zeybros-abi`, the `no_std` crate owning the
+  syscall numbers, errno values, flags and `#[repr(C)]` ABI types
+  (`DisplayInfo`, `DamageRect`, `InputEvent`, `ChannelPair`,
+  `StdioHandles`). `kernel/src/syscall.rs` re-exports it instead of defining
+  its own constants; it is the only userland crate linked into `xdos`.
+- `zeybros/smoke/` - package `zeybros-smoke`, the `no_std` ring-3 ELF
+  self-test (custom `linker.ld` at `0x40000000`, 103 checks). It is built
+  with `cargo rustc ... -C link-arg=-Tzeybros/smoke/linker.ld`, copied to
+  `build/zeybros-smoke`, and packed into `build/zeybros.initrd` as
+  `/bin/zeybros-smoke` by `tools/make-initrd.py`.
 
 Root `Cargo.toml` holds the workspace members and build profiles,
 `.cargo/config.toml` selects `kernel/x86_64-xdos.json` and `build-std`,
 and `rust-toolchain.toml` stays at the root. The GRUB config and theme
 moved to `distro/`; both build entry points stage them into
-`/boot/grub/` inside the ISO. Kernel sources are built from the workspace
-root so the relative `include_bytes!` paths reach `assets/` at the root.
-Only `kernel/src` may be linked into the kernel image: the build passes
-`-p xdos`, and `zeybros/` crates are never dependencies of the kernel
-except for `zeybros-abi`. The stale root `build.ps1` (which referenced a
-removed `userland/host/Xdos.Host` project) was deleted.
+`/boot/grub/` inside the ISO and copy `build/zeybros.initrd` to
+`/boot/zeybros.initrd` (loaded by GRUB as `module2`). Kernel sources are
+built from the workspace root so the relative `include_bytes!` paths reach
+`assets/` at the root. Only `kernel/src` and `zeybros-abi` may be linked
+into the kernel image: the build passes `-p xdos`, and `zeybros-smoke` is
+built as a separate ring-3 program and never linked into `xdos`. The stale
+root `build.ps1` (which referenced a removed `userland/host/Xdos.Host`
+project) was deleted.
 
 
 Windows requirements
@@ -120,13 +135,15 @@ then delegates ISO creation and QEMU to WSL:
   distributions the OVMF firmware files come from an `ovmf`/`edk2-ovmf`
   package and may live in `/usr/share/OVMF/` or `/usr/share/edk2/` instead
   of `/usr/share/qemu/`; adjust the pflash paths accordingly.
-- **Python 3** (optional) on either Windows or WSL for regenerating the
+- **Python 3** on either Windows or WSL (needed by `build-windows.ps1` to
+  run `tools/make-initrd.py`; also used optionally for regenerating the
   GRUB theme, rebuilding `assets/exe/hello.exe` or rebuilding the
-  development fixtures with `tools/make-test-exes.py`. `build-windows.ps1`
-  does not invoke it; it copies the existing `distro/theme/` directory
-  into the ISO staging tree, embeds `hello.exe` into the kernel through
-  `include_bytes!` in `kernel/src/vfs/ramfs.rs`, and embeds the fixtures too only
-  when `-TestFixtures` is passed.
+  development fixtures with `tools/make-test-exes.py`). The script copies
+  the existing `distro/theme/` directory into the ISO staging tree, embeds
+  `hello.exe` into the kernel through `include_bytes!` in
+  `kernel/src/vfs/ramfs.rs`, and embeds the fixtures too only when
+  `-TestFixtures` is passed. `-Minimal` adds `--no-default-features
+  --features xdos/minimal` when building the kernel.
 
 
 GRUB theme assets and ISO contents
@@ -135,7 +152,7 @@ GRUB theme assets and ISO contents
 The bootloader menu theme lives in `distro/theme/`:
 
 - `background.png` - 1024x768 24-bit PNG with dark blue gradient, Xdos logo
-  and wordmark, and footer text (currently 0.4.1).
+  and wordmark, and footer text (currently 0.5.0).
 - `menu_*.png`, `select_*.png`, `terminal_box_*.png` - RGBA 9-slice pixmaps
   for the menu rows, highlighted selection and GRUB terminal box.
 - `theme.txt` - GRUB theme layout (title hidden, boot menu at 22%/39%,
@@ -146,11 +163,24 @@ Regenerate them at any time with:
     python3 tools/gen-grub-theme.py
 
 The generator also draws the version tagline into `background.png`, so run
-it after bumping the version (0.4.1 is the current version). Both `Makefile`
+it after bumping the version (0.5.0 is the current version). Both `Makefile`
 (`make iso`) and `build-windows.ps1 iso` copy `distro/grub.cfg` and
-`distro/theme/` into the ISO tree under `/boot/grub/`. The GRUB
-configuration sets `gfxmode=1024x768x32,1024x768x24,800x600x32,800x600x24,auto`
-and loads `unicode.pf2` for the theme font.
+`distro/theme/` into the ISO tree under `/boot/grub/`, and copy the initrd
+to `/boot/zeybros.initrd`. The GRUB configuration sets
+`gfxmode=1024x768x32,1024x768x24,800x600x32,800x600x24,auto`, loads
+`unicode.pf2` for the theme font, and boots with:
+
+    multiboot2 /boot/xdos.bin
+    module2 /boot/zeybros.initrd zeybros.initrd
+
+The initrd builder is:
+
+    python3 tools/make-initrd.py build/zeybros.initrd /bin/zeybros-smoke=build/zeybros-smoke
+
+It writes the `XINITRD1` format (16-byte header, 12-byte entry headers plus
+path, u32 `data_offset`, `data_size`, little-endian) in a single pass with
+bounds checks; `kernel/src/vfs/initrd.rs` validates the whole archive before
+mounting any file.
 
 The demo PE32+ executable is built separately with:
 
@@ -216,7 +246,7 @@ Tool-specific notes
 - `distro/grub.cfg` embeds a `multiboot2 /boot/xdos.bin` command, while GRUB
   automatically bundles its own core image, fonts and modules via
   `grub-mkrescue`.
-- UEFI test invocation used during 0.2.x/0.3.x/0.4.x development (run from
+- UEFI test invocation used during 0.2.x-0.5.x development (run from
   the repo root, reusing an imported Alpine WSL distro):
 
       cp /usr/share/qemu/edk2-i386-vars.fd build/ovmf-vars.fd
@@ -230,9 +260,14 @@ Tool-specific notes
   uses the simpler `qemu-system-x86_64 -cdrom build/xdos.iso -m 256M
   -serial file:build/serial.log -monitor stdio -no-reboot`. Add `-m 2G` to
   verify the 64 GiB frame allocator with more than 1 GiB of RAM; the
-  release v0.4.1 build reported 2,096,636 KiB usable under `-m 2G` (and
+  release v0.5.0 build reported 2,096,636 KiB usable under `-m 2G` (and
   261,628 KiB at 256M, 255,756 KiB at 256M under UEFI; VirtualBox 1024 MB
-  reported 1,048,124 KiB usable).
+  reported 1,048,124 KiB usable for v0.4.1, not re-run for v0.5.0). The
+  `build/` directory also holds the ad-hoc boot helpers used during 0.5.0:
+  `run-qemu-boot.sh` (headless BIOS boot to `build/serial.log`),
+  `run-qemu-screenshot.sh` (screendump to `build/desktop-compat.ppm`) and
+  `run-qemu-uefi.sh` (q35 + OVMF boot). They are development helpers under
+  the ignored `build/` tree, not part of the release tooling.
 - `hello.exe` or `run hello.exe` from the desktop Terminal streams the PE
   program's output live (`Hello from a PE32+ Windows executable running on
   Xdos!`) and returns to the prompt with `errorlevel` 0; on COM1 the
@@ -256,9 +291,10 @@ Tool-specific notes
   `shift`, `setlocal`/`endlocal`, `pause`, `exit /b` and `%ERRORLEVEL%`
   work; `exit /b` inside a called label returns to the caller with its
   code in `ERRORLEVEL` rather than ending the whole batch.
-- **RAMFS resets on reboot** - the v0.4.x filesystem is hierarchical but
-  still in-memory (seeded `/home/admin` with `Documents/welcome.txt`,
-  `readme.txt`, `notes.txt`, `hello.exe`; `/etc/motd`, `/tmp`, `/bin`).
+- **RAMFS resets on reboot** - the filesystem is hierarchical but still
+  in-memory (seeded `/home/admin` with `Documents/welcome.txt`,
+  `readme.txt`, `notes.txt`, `hello.exe`; `/etc/motd`, `/tmp`, `/bin`), plus
+  the files mounted from the boot initrd (`/bin/zeybros-smoke`).
   Shell edits, created folders/files, Notepad saves and files written by
   PE programs through the Win32 file APIs are lost on reset (the volume is
   16 MiB). The desktop panel clock, `date`, `time` and file timestamps come
@@ -297,8 +333,8 @@ Problems after upgrading
   `[ ok ] framebuffer WxH @ ADDR pitch P bpp B` line. If the mode is not
   16/24/32 bpp direct RGB, the kernel falls back to the text-mode shell;
   adjust `gfxmode` in `distro/grub.cfg` or the VM's video settings.
-- **VirtualBox** - verified with VirtualBox 7.2.14 r174565 on the release
-  v0.4.1 ISO. Create a fresh 64-bit VM (`--ostype Other_64`) with
+- **VirtualBox** - verified with VirtualBox 7.2.14 r174565 on the v0.4.1
+  ISO but not re-run for v0.5.0. Create a fresh 64-bit VM (`--ostype Other_64`) with
   `--x86-pae=on --x86-long-mode=on`, 1024 MB RAM, 42 MB VRAM, VBoxVGA
   graphics and the default PS/2 mouse, attach the ISO as an optical drive,
   and optionally route COM1 to a file. An old DOS-type VM (32 MB RAM, PAE
@@ -342,13 +378,47 @@ Problems after upgrading
   need threads/TLS/SEH, a DLL loader, far more Win32/NT APIs, networking
   and a GUI toolkit, and are not supported; use the built-in Files app or
   the Terminal/PE file APIs for file management. Also remember there is no
-  disk driver, so extra `.exe` files must be embedded in ramfs (the six
-  v0.4.1 fixtures are built only into `-TestFixtures` dev ISOs).
-- **Boot stalls at "3 tasks spawned"** - this was a handoff race in
+  disk driver, so extra `.exe` files must be embedded in ramfs (the eleven
+  regression fixtures are built only into `-TestFixtures` dev ISOs).
+- **Boot stalls at "4 tasks spawned"** (or "3 tasks spawned" on pre-0.5
+  images without the initrd smoke task) - this was a handoff race in
   `scheduler::start` (timer interrupts were enabled while publishing the
   first task). 0.3.0 masks interrupts before that section and keeps them
   masked through the first switch; make sure the build includes the
-  `scheduler.rs` change and the `sti` in `task_trampoline`.
+  `scheduler.rs` change and the `sti` in `task_trampoline`. The task count
+  is now 4 in `compat` (smoke, desktop, two counters) and 1 in `minimal`
+  (smoke only).
+- **`zeybros-smoke` does not run or the initrd line is missing** - GRUB
+  must load `/boot/zeybros.initrd` as `module2` (see `distro/grub.cfg`) and
+  the ISO must contain it (both `Makefile` and `build-windows.ps1` copy
+  `build/zeybros.initrd`). A malformed archive is rejected whole by
+  `kernel/src/vfs/initrd.rs`; check for an `initrd:` error line on COM1.
+  `build/zeybros.initrd` must contain `/bin/zeybros-smoke` (canonical
+  absolute path); the release archive is 24,182 bytes.
+- **A ring-3 process that calls `spawn` double-faults or faults on
+  `RSP = 0x5555_5555_...`** - `AddressSpace::new` must copy kernel entries
+  from the root L4 captured in `memory::init` (`KERNEL_ROOT_L4`), not from
+  the currently active CR3, and `memory::init` must pre-create the shared
+  L3 slot for the task-stack region (`ensure_kernel_l4_entry` at
+  `TASK_STACK_REGION_BASE`). See `kernel/src/memory.rs` and
+  `kernel/src/address_space.rs`.
+- **A channel send hangs or reads never return EOF** - closing every handle
+  on one endpoint must unref the endpoint and wake waiters
+  (`channel::endpoint_unref` -> `wake_waiters`); blocked syscalls wait on
+  `WaitReason::Channel`. Non-blocking calls (`CALL_NONBLOCK` in flags)
+  return `-EAGAIN` instead of blocking and sends to a closed peer return
+  `-EPIPE`.
+- **The `minimal` profile still links or boots the GUI** - the `compat`
+  and `minimal` Cargo features are mutually exclusive; build with
+  `--no-default-features --features xdos/minimal` (or
+  `build-windows.ps1 iso -Minimal`) and check the serial log for
+  `minimal profile: no in-kernel desktop, apps or shell` and
+  `1 tasks spawned`.
+- **Native syscall numbers or struct layout disagree between kernel and
+  ring-3 code** - `zeybros/abi` (`syscall.rs`, `types.rs`) is the single
+  source of truth; `kernel/src/syscall.rs` re-exports the numbers and both
+  sides share the `#[repr(C)]` structs. Bump the ABI in one place and
+  rebuild `zeybros-smoke`.
 - **`syscall` or ring-3 interrupts misbehave** - check the GDT user order
   (`USER_DATA_SELECTOR` `0x2B` at index 5, `USER_CODE_SELECTOR` `0x33` at
   index 6), `STAR` setup in `kernel/src/cpu.rs`, the per-task TSS RSP0 /

@@ -4,8 +4,8 @@
 
 use crate::cpu::{flush_tlb, write_cr3};
 use crate::memory::{
-    self, active_level4_table, allocate_zeroed_frame, MapError, PageTable, ADDR_MASK, PAGE_HUGE,
-    PAGE_NO_EXECUTE, PAGE_PRESENT, PAGE_USER, PAGE_WRITABLE,
+    self, allocate_zeroed_frame, MapError, PageTable, ADDR_MASK, PAGE_HUGE, PAGE_NO_EXECUTE,
+    PAGE_PRESENT, PAGE_USER, PAGE_WRITABLE,
 };
 use alloc::vec::Vec;
 
@@ -23,6 +23,34 @@ pub struct AddressSpace {
     /// and the user data frames themselves. Kernel page-table frames
     /// reached through shared entries are deliberately not listed.
     owned_frames: Vec<u64>,
+    /// Data frames mapped here through `map_shared_page` (display
+    /// backbuffer, `MAP_SHARED` anonymous pages). Each entry holds one
+    /// reference in `memory`'s shared-frame table and is released through
+    /// `memory::release_frame` instead of being returned directly to the
+    /// frame allocator.
+    shared_frames: Vec<u64>,
+}
+
+/// Leaf-PTE flags for a user page with the given write/execute rights.
+fn user_leaf_flags(writable: bool, executable: bool) -> u64 {
+    user_leaf_flags_prot(true, writable, executable)
+}
+
+/// Leaf-PTE flags with an explicit user-accessible bit. `PROT_NONE`
+/// pages keep their frame mapped and owned but drop `PAGE_USER` so ring 3
+/// faults on any access while the kernel can still inspect/free them.
+fn user_leaf_flags_prot(accessible: bool, writable: bool, executable: bool) -> u64 {
+    let mut flags = PAGE_PRESENT;
+    if accessible {
+        flags |= PAGE_USER;
+    }
+    if writable {
+        flags |= PAGE_WRITABLE;
+    }
+    if !executable {
+        flags |= PAGE_NO_EXECUTE;
+    }
+    flags
 }
 
 impl AddressSpace {
@@ -35,15 +63,21 @@ impl AddressSpace {
         let mut aspace = AddressSpace {
             l4_phys: l4,
             owned_frames: Vec::new(),
+            shared_frames: Vec::new(),
         };
         aspace.owned_frames.push(l4);
 
         unsafe {
-            let active = active_level4_table();
+            // Clone kernel entries from the kernel root table, never from
+            // the currently loaded CR3: when a user process spawns a child
+            // the active table is the parent's, and copying its private
+            // user mappings would alias the parent's page tables and data
+            // frames into the child (above the low 512 GiB slot).
+            let root = PageTable::from_phys(memory::kernel_root_l4());
             let new_l4 = PageTable::from_phys(l4);
-            new_l4.entries.copy_from_slice(&active.entries);
+            new_l4.entries.copy_from_slice(&root.entries);
 
-            let low = active.entries[0];
+            let low = root.entries[0];
             // The kernel always identity-maps its low 1 GiB; refuse to
             // build a process address space if that invariant is broken
             // instead of silently leaving a shared/huge low entry.
@@ -91,13 +125,22 @@ impl AddressSpace {
         writable: bool,
         executable: bool,
     ) -> Result<(), MapError> {
-        let mut flags = PAGE_PRESENT | PAGE_USER;
-        if writable {
-            flags |= PAGE_WRITABLE;
+        self.alloc_user_page_prot(virt, true, writable, executable)
+    }
+
+    /// Allocate a zeroed page with full PROT_* control: `accessible == false`
+    /// leaves the page mapped supervisor-only (`PROT_NONE`).
+    pub fn alloc_user_page_prot(
+        &mut self,
+        virt: u64,
+        accessible: bool,
+        writable: bool,
+        executable: bool,
+    ) -> Result<(), MapError> {
+        if virt & (memory::PAGE_SIZE - 1) != 0 {
+            return Err(MapError::InvalidAddress);
         }
-        if !executable {
-            flags |= PAGE_NO_EXECUTE;
-        }
+        let flags = user_leaf_flags_prot(accessible, writable, executable);
         let frame = allocate_zeroed_frame().ok_or(MapError::OutOfFrames)?;
         self.owned_frames.push(frame);
         if let Err(e) = self.map_owned(virt, frame, flags) {
@@ -111,6 +154,98 @@ impl AddressSpace {
             memory::FRAME_ALLOCATOR.lock().free(frame);
             return Err(e);
         }
+        Ok(())
+    }
+
+    /// Map an existing frame into this address space at `virt`, taking a
+    /// reference in the shared-frame table. The caller must already hold a
+    /// reference of its own (or have just allocated the frame for this
+    /// mapping); when this address space frees or drops the page it calls
+    /// `memory::release_frame`.
+    pub fn map_shared_page(
+        &mut self,
+        virt: u64,
+        phys: u64,
+        writable: bool,
+        executable: bool,
+    ) -> Result<(), MapError> {
+        if virt & (memory::PAGE_SIZE - 1) != 0 {
+            return Err(MapError::InvalidAddress);
+        }
+        let phys = phys & ADDR_MASK;
+        let flags = user_leaf_flags(writable, executable);
+        self.map_owned(virt, phys, flags)?;
+        memory::share_frame(phys);
+        self.shared_frames.push(phys);
+        Ok(())
+    }
+
+    /// Change the user access permissions of one page already mapped by
+    /// this address space (`mprotect`). Returns `NotMapped` if the page is
+    /// not present in one of this address space's own user tables.
+    pub fn set_user_page_perms(
+        &mut self,
+        virt: u64,
+        writable: bool,
+        executable: bool,
+    ) -> Result<(), MapError> {
+        self.set_user_page_prot(virt, true, writable, executable)
+    }
+
+    /// `mprotect`-style permission update with full PROT_* control.
+    pub fn set_user_page_prot(
+        &mut self,
+        virt: u64,
+        accessible: bool,
+        writable: bool,
+        executable: bool,
+    ) -> Result<(), MapError> {
+        if virt & (memory::PAGE_SIZE - 1) != 0 || virt >= 0x0000_8000_0000_0000 {
+            return Err(MapError::InvalidAddress);
+        }
+        let l4_index = ((virt >> 39) & 0x1FF) as usize;
+        let l3_index = ((virt >> 30) & 0x1FF) as usize;
+        let l2_index = ((virt >> 21) & 0x1FF) as usize;
+        let l1_index = ((virt >> 12) & 0x1FF) as usize;
+
+        unsafe {
+            let l4 = PageTable::from_phys(self.l4_phys);
+            let e4 = l4.entries[l4_index];
+            if e4 & PAGE_PRESENT == 0 || e4 & PAGE_HUGE != 0 {
+                return Err(MapError::NotMapped);
+            }
+            let l3_phys = e4 & ADDR_MASK;
+            if !self.owned_frames.contains(&l3_phys) {
+                return Err(MapError::NotMapped);
+            }
+            let l3 = PageTable::from_phys(l3_phys);
+            let e3 = l3.entries[l3_index];
+            if e3 & PAGE_PRESENT == 0 || e3 & PAGE_HUGE != 0 {
+                return Err(MapError::NotMapped);
+            }
+            let l2_phys = e3 & ADDR_MASK;
+            if !self.owned_frames.contains(&l2_phys) {
+                return Err(MapError::NotMapped);
+            }
+            let l2 = PageTable::from_phys(l2_phys);
+            let e2 = l2.entries[l2_index];
+            if e2 & PAGE_PRESENT == 0 || e2 & PAGE_HUGE != 0 {
+                return Err(MapError::NotMapped);
+            }
+            let l1_phys = e2 & ADDR_MASK;
+            if !self.owned_frames.contains(&l1_phys) {
+                return Err(MapError::NotMapped);
+            }
+            let l1 = PageTable::from_phys(l1_phys);
+            let e1 = l1.entries[l1_index];
+            if e1 & PAGE_PRESENT == 0 {
+                return Err(MapError::NotMapped);
+            }
+            let phys = e1 & ADDR_MASK;
+            l1.entries[l1_index] =
+                phys | user_leaf_flags_prot(accessible, writable, executable);
+        }
+        flush_tlb(virt);
         Ok(())
     }
 
@@ -152,11 +287,11 @@ impl AddressSpace {
     }
 
     /// True when `virt` is mapped by one of this address space's own
-    /// user pages (shared kernel mappings and huge pages return false).
+    /// pages (shared kernel mappings and huge pages return false).
+    /// Present leaves count even for `PROT_NONE` pages, whose `PAGE_USER`
+    /// bit is intentionally clear.
     pub fn is_user_page_mapped(&self, virt: u64) -> bool {
-        self.leaf_entry(virt)
-            .map(|e| e & PAGE_PRESENT != 0 && e & PAGE_USER != 0)
-            .unwrap_or(false)
+        self.leaf_entry(virt).is_some()
     }
 
     /// Return the present leaf PTE for `virt` only if every table on
@@ -258,6 +393,10 @@ impl AddressSpace {
         if let Some(pos) = self.owned_frames.iter().position(|&f| f == phys) {
             self.owned_frames.remove(pos);
             memory::FRAME_ALLOCATOR.lock().free(phys);
+            true
+        } else if let Some(pos) = self.shared_frames.iter().position(|&f| f == phys) {
+            self.shared_frames.remove(pos);
+            memory::release_frame(phys);
             true
         } else {
             false
@@ -424,10 +563,16 @@ impl AddressSpace {
 
 impl Drop for AddressSpace {
     fn drop(&mut self) {
-        let mut alloc = memory::FRAME_ALLOCATOR.lock();
-        for &frame in &self.owned_frames {
-            alloc.free(frame);
+        {
+            let mut alloc = memory::FRAME_ALLOCATOR.lock();
+            for &frame in &self.owned_frames {
+                alloc.free(frame);
+            }
         }
         self.owned_frames.clear();
+        for &frame in &self.shared_frames {
+            memory::release_frame(frame);
+        }
+        self.shared_frames.clear();
     }
 }

@@ -391,6 +391,11 @@ pub fn shift_held() -> bool {
     })
 }
 
+/// Whether Caps Lock is toggled on.
+pub fn caps_lock() -> bool {
+    without_interrupts(|| KEYBOARD.lock().caps_lock)
+}
+
 /// Map a character (case-insensitive for letters) back to its scancode.
 fn char_scancode(ch: u8) -> Option<u8> {
     let lower = ch.to_ascii_lowercase();

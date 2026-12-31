@@ -11,10 +11,11 @@ Boot sequence
 1. **GRUB2 boot menu** - `distro/grub.cfg` plus the generated theme in
    `distro/theme/` (1024x768 PNG background, 9-slice menu/selection/
    terminal-box pixmaps, countdown progress bar, `Unifont Regular 16` text).
-   The menu offers *Xdos OS 0.4.1 - Graphical Desktop*, *Reboot* and
+   The menu offers *Xdos OS 0.5.0 - Graphical Desktop*, *Reboot* and
    *Shut Down* and times out after 5 seconds. GRUB loads the kernel as a
-   Multiboot2 image and supplies a 1024x768 linear framebuffer with the
-   nearest colour depth the firmware supports (`depth = 0` in the header).
+   Multiboot2 image, loads `/boot/zeybros.initrd` as `module2`, and supplies
+   a 1024x768 linear framebuffer with the nearest colour depth the firmware
+   supports (`depth = 0` in the header).
 2. **`kernel/boot/boot.S`** - GRUB loads this at 1 MiB in 32-bit protected mode.
    It stashes the Multiboot2 info pointer from `ebx` (CPUID clobbers `ebx`,
    so this happens first), verifies Multiboot2/CPUID/long-mode support,
@@ -34,20 +35,29 @@ Boot sequence
    Multiboot2 pointer in `rdi`, calls `kernel_main`.
 4. **`kernel/src/lib.rs`** - brings up subsystems in dependency order: GDT (the
    IDT references its selectors) -> IDT (so faults are reportable) -> PIC
-   (remap before enabling interrupts) -> PIT -> frame allocator -> heap ->
-   syscalls -> VFS -> IPC -> driver framework -> PCI scan -> mouse ->
-   framebuffer -> GUI init -> network stub -> `sti`.
+   (remap before enabling interrupts) -> PIT -> memory (parses the
+   Multiboot2 memory map and modules, reserves initrd module pages, snapshots
+   the kernel root L4, pre-creates the shared task-stack L3 slot) -> heap ->
+   syscalls -> VFS -> initrd mount (validates and writes `XINITRD1` files) ->
+   IPC -> driver framework -> PCI scan -> mouse -> framebuffer -> display
+   backbuffer -> input queue -> GUI init (only in `compat`) -> network stub ->
+   `sti`.
 5. **Post-init** - runs the boot self-test, then draws the graphical boot
-   splash (`gui::boot_splash`) for about 1.1 seconds. If
-   `framebuffer::usable()` is true it spawns the `desktop` task; otherwise
-   it spawns the line-oriented `shell` task as a VGA text-mode fallback.
-   Two counter tasks (`counter-A`, `counter-B`) are always spawned to prove
-   preemptive switching on serial, then `scheduler::start()` masks
+   splash (`gui::boot_splash`, `compat` only) for about 1.1 seconds. If the
+   initrd mounted `/bin/zeybros-smoke`, it spawns that ring-3 ELF as pid 2.
+   In the default `compat` profile, if `framebuffer::usable()` is true it
+   spawns the `desktop` task; otherwise it spawns the line-oriented `shell`
+   task as a VGA text-mode fallback. Two counter tasks (`counter-A`,
+   `counter-B`) are always spawned to prove preemptive switching on serial.
+   The `minimal` profile skips the splash, desktop, shell and counter tasks
+   and spawns only the smoke task. Then `scheduler::start()` masks
    interrupts, publishes the first task and switches; the first task's
    trampoline enables interrupts with `sti`. Every task owns a 16 KiB
-   kernel stack (guard page after it); `activate_task()` points TSS.RSP0,
-   the SYSCALL kernel-stack slot and CR3 at the incoming task before each
-   switch.
+   kernel stack (guard page after it) and a 16-byte-aligned FPU state saved
+   with `FXSAVE64`/`FXRSTOR64`; `activate_task()` points TSS.RSP0, the
+   SYSCALL kernel-stack slot and CR3 at the incoming task before each
+   switch. Ring-3 spawns clone the shared kernel entries from the root L4
+   snapshot, never from the current CR3.
 
 
 What works
@@ -76,14 +86,20 @@ What works
 | Applications/games | `kernel/src/apps/` | Terminal (Windows-style dark console), Files (VFS v2 browser), Notepad (VFS v2 editor), Calculator, About; Snake, Pong, Tic-Tac-Toe, 2048 |
 | Terminal/console | `kernel/src/console.rs`, `kernel/src/apps/terminal.rs` | CP437 cell grid, 1000-line scrollback, VT CSI subset, selection/clipboard, resize, line editor, history, Tab completion, wheel/scrollbar, async job polling and Ctrl+C cancel |
 | Shell | `kernel/src/cmd/` (`mod`, `parser`, `exec`, `io`, `job`, `builtins`), `kernel/src/shell.rs` | cmd.exe-style parser, pipelines/chains/redirection, env/cwd/errorlevel, built-ins, wildcards, batch files, async kernel-worker jobs; text fallback uses same engine |
-| Scheduler | `kernel/src/scheduler.rs`, `kernel/src/task.rs`, `kernel/boot/context_switch.S` | Round-robin preemptive kernel **and** user tasks, per-task CR3 and 16 KiB kernel stacks, `REAP_QUEUE`/`reap_pending`, `exit_current_user` retirement, ring-3 fault termination, kernel worker exit (`exit_current_kernel`), `kill_user_process`, `list_tasks` |
-| PCI | `kernel/src/pci.rs` | 32-bit config-space scan and device list |
 | Filesystem | `kernel/src/vfs/` | Hierarchical in-memory ramfs v2: case-insensitive dirs, attributes, RTC timestamps, wildcards, 16 MiB volume stats, seeded `/home/admin` (`Documents/`, `readme.txt`, `notes.txt`, `hello.exe`), `/etc/motd`, `/tmp`, `/bin`; dev fixtures only with Cargo feature `test-fixtures` |
-| IPC | `kernel/src/ipc.rs` | 32-slot message queue |
-| Syscalls | `kernel/src/syscall.rs`, `kernel/boot/syscall_entry.S` | `syscall`/`sysret` entry with per-task kernel stack and full argument restore; core syscalls plus 50 Win syscalls `0x100`-`0x131` |
+| Boot initrd | `kernel/src/vfs/initrd.rs`, `kernel/src/boot_info.rs`, `tools/make-initrd.py` | Multiboot2 module tags, `XINITRD1` archive validation (bounds, canonical absolute paths, duplicates) and mount into ramfs before GUI init; release initrd 24,182 bytes, `/bin/zeybros-smoke` |
+| Handles | `kernel/src/handle.rs` | Per-process handle table: 0/1/2 (keyboard stdin, COM1 serial, VGA console), ramfs files with per-handle offset, channel endpoints, display; dup into `spawn` stdio; refcounted release |
+| Channels | `kernel/src/channel.rs` | Full-duplex byte channels, 64 KiB queue per direction, blocking sends/receives or `CALL_NONBLOCK` (`-EAGAIN`), EOF after peer close and `-EPIPE` on send, freed when both sides close |
+| Display | `kernel/src/display.rs` | Shared XRGB8888 backbuffer (`width*height*4`, 3072 KiB at 1024x768, refcounted frames mapped at `0x0000_4000_0000_0000`), `display_info`/`display_map`/`display_present` with up to 256 clipped damage rectangles |
+| Input | `kernel/src/input.rs` | 256-entry `InputEvent` queue (keys with modifiers, pointer move, buttons, wheel), woken by keyboard IRQ and timer polling, `input_read` blocks on `WaitReason::Input` or `CALL_NONBLOCK` |
+| IPC | `kernel/src/ipc.rs` | 32-slot message queue plus channels above |
+| Scheduler | `kernel/src/scheduler.rs`, `kernel/src/task.rs`, `kernel/boot/context_switch.S` | Round-robin preemptive kernel **and** user tasks, per-task CR3, 16 KiB kernel stacks and FPU state, blocked tasks (`WaitReason::Child`/`Channel`/`Input`) with `wake_blocked_on`/`wake_all_blocked`, `REAP_QUEUE`/`reap_pending`, exit statuses (`128+sig` on kill, 139 on fault), `block_current`, `with_current_process` |
+| PCI | `kernel/src/pci.rs` | 32-bit config-space scan and device list |
+| Syscalls | `kernel/src/syscall.rs`, `kernel/boot/syscall_entry.S`, `zeybros/abi/` | `syscall`/`sysret` entry with per-task kernel stack and full argument restore; native ABI (non-negative or `-errno`) plus 50 Win syscalls `0x100`-`0x131`; `zeybros-abi` is the canonical number/type source |
 | PE32+ loader | `kernel/src/pe.rs` | Sparse AMD64 console `.exe` loader, base relocations, 50-import IAT patcher, user API thunk page (`STUB_STRIDE = 48`, up to six Win64 arguments), per-process command-line page |
 | Win64 shim | `kernel/src/win32.rs`, `kernel/src/process.rs` | Live stdout/stderr sinks for Terminal jobs or captured pipe/redirect buffers, live stdin, exit status, per-process Win32 state (last error, cwd, module path, environment map, console modes/text attribute, file and find handles) plus process heap and `VirtualAlloc`/`VirtualFree` state for the 50 `KERNEL32.DLL` functions |
-| ELF / processes | `kernel/src/elf.rs`, `kernel/src/process.rs`, `kernel/src/address_space.rs` | Legacy ELF loader and per-process private page tables, 1 MiB stack and ring-3 launch |
+| ELF / processes | `kernel/src/elf.rs`, `kernel/src/process.rs`, `kernel/src/address_space.rs` | Bounds-checked two-pass ELF64 loader with merged W^X page permissions, PE32+ loading through `spawn`, per-process private page tables cloning the kernel root L4, 1 MiB stack, `mmap`/`mprotect`/`munmap` incl. `PROT_NONE`, shared-frame refcounting and teardown |
+| Zeybros layer | `zeybros/abi/`, `zeybros/smoke/` | `zeybros-abi`: syscall numbers, errno, flags, `DisplayInfo`/`DamageRect`/`InputEvent`/`ChannelPair`/`StdioHandles`; `zeybros-smoke`: 103-check `no_std` ring-3 ELF self-test packed in the initrd and spawned as pid 2 |
 
 
 Rendering and output
@@ -194,7 +210,7 @@ text fallback in `kernel/src/shell.rs`:
   pause exit start date time vol whoami hostname systeminfo tasklist cmd`,
   `set`, `set /a` with compound assignments, `set /p`, plus Xdos aliases
   `ls cat run apps games mem sysinfo uname uptime ticks logo` and bare app
-  names. `ver` prints `Xdos [Version 0.4.1]`; `systeminfo`/`tasklist` report
+  names. `ver` prints `Xdos [Version 0.5.0]`; `systeminfo`/`tasklist` report
   VFS, memory, RTC and scheduler task state.
 - **batch (`mod.rs`)** - `@echo off`, `%0`-`%9`, `%*`, `%~` modifiers, `if
   [not] exist|defined|errorlevel|a==b` (with `/i` and `else (...)`), `for`,
@@ -217,7 +233,7 @@ Every app implements the `App` trait (`default_size`, `draw`, `on_key`,
 browses VFS v2 folders, previews files (showing `hello.exe` at 2,560 bytes)
 and supports creating folders/files; Notepad edits and saves
 `/home/admin/notes.txt` or new files; Calculator supports mouse and keyboard
-input; About shows version 0.4.1, display, RTC uptime/clock and memory
+input; About shows version 0.5.0, display, RTC uptime/clock and memory
 information. Snake, Pong, Tic-Tac-Toe and 2048 each run a small state machine
 in their `update`/key/mouse handlers and draw with `Canvas`.
 
@@ -234,6 +250,110 @@ wheel: yes`). Packets update `(x, y)` clamped to the framebuffer, button
 state and accumulated wheel ticks (`take_wheel`), which the Terminal uses
 for scrollback. The software cursor is drawn by the compositor with a
 one-pixel drop shadow so it stays visible over both dark and light areas.
+
+
+Zeybros layer, native ABI and boot initrd
+-----------------------------------------
+
+Since 0.5.0 the repository separates the only kernel (**Xdos**, `kernel/`)
+from the OS/userland layer (**Zeybros**, `zeybros/`). `zeybros/abi`
+(`zeybros-abi`) owns the syscall numbers, error codes, flags and `#[repr(C)]`
+types shared by both sides; `zeybros/smoke` (`zeybros-smoke`) is a `no_std`
+ring-3 ELF at `0x40000000` linked with its own `linker.ld`, stripped and
+packed into the initrd as `/bin/zeybros-smoke`. The kernel links only
+`zeybros-abi`; no runtime, desktop or app crate is linked into `xdos`.
+
+Native syscalls return a non-negative result or `-errno` and use the same
+register convention as the Win32 thunks (`rax` = number, args in
+`rdi`/`rsi`/`rdx`/`r10`/`r8`/`r9`). The table lives in
+`zeybros/abi/src/syscall.rs` and `kernel/src/syscall.rs`:
+
+| Area | Calls |
+|---|---|
+| Process | `write`(1), `read`(2), `yield`(3), `open`(5), `close`(6), `getpid`(39), `spawn`(56), `exit`(60), `wait`(61), `kill`(62) |
+| Memory | `mmap`(9), `mprotect`(10), `munmap`(11) |
+| IPC | `ipc_send`(24), `ipc_recv`(25), `channel_create`(64), `channel_send`(65), `channel_recv`(66) |
+| Display | `display_info`(0x200), `display_map`(0x201), `display_present`(0x202) |
+| Input | `input_read`(0x203) |
+| Win32 thunks | `0x100`-`0x131` (unchanged 50 `KERNEL32.DLL` APIs) |
+
+- **Handles (`kernel/src/handle.rs`):** each process owns a handle table.
+  Handles 0, 1 and 2 are created by default as keyboard stdin, COM1 serial
+  and the VGA console. `open` allocates the lowest free handle for a ramfs
+  file with its own offset; `close` releases it and double-close returns
+  `-EBADF`. `spawn` accepts an optional `StdioHandles` struct to duplicate
+  parent handles (for example channel endpoints) into the child's 0/1/2.
+- **Processes (`kernel/src/process.rs`, `kernel/src/scheduler.rs`):**
+  `spawn` takes `(path, argv, envp, stdio, flags)` and loads either an
+  ELF64 or a PE32+ image through the native path. `wait` blocks on
+  `WaitReason::Child`, reaps one exited child and stores its status
+  (`u32`: normal exit code, `128 + sig` for kill, 139 for a ring-3 fault);
+  `kill` accepts `SIGKILL`/`SIGTERM` and also works on the current process;
+  `exit` retires with an arbitrary status. A user process can therefore
+  spawn, wait on and kill children of its own.
+- **Channels (`kernel/src/channel.rs`):** `channel_create` returns two
+  endpoint handles. Each direction has a 64 KiB queue; `channel_send` and
+  `channel_recv` block on `WaitReason::Channel` or return `-EAGAIN` with
+  `CALL_NONBLOCK`. When every handle of one endpoint closes, the peer can
+  drain queued bytes and then reads EOF (0) while sends fail with `-EPIPE`;
+  the object is freed when both endpoints are closed.
+- **Memory:** `mmap(addr, len, prot, flags, fd, offset)` supports anonymous
+  `MAP_PRIVATE`/`MAP_SHARED`, optional `MAP_FIXED`, `PROT_READ`/`WRITE`/
+  `EXEC`/`NONE`, up to 128 MiB per call, with hints/searches in
+  `0x0000_0200_0000_0000`-`0x0000_0F00_0000_0000`. File-backed mappings
+  return `-ENODEV`. `mprotect` updates permissions (including `PROT_NONE`,
+  which clears `PAGE_USER` while keeping the frame owned) and `munmap`
+  releases ranges. Shared frames are reference-counted in
+  `memory::shared_frames` and freed by `AddressSpace::drop` through
+  `release_frame`; private pages return straight to the frame allocator.
+- **Display (`kernel/src/display.rs`):** one shared XRGB8888 backbuffer
+  (`width * height * 4` bytes, 768 frames / 3072 KiB at 1024x768) is
+  allocated once at boot. `display_info` returns geometry and format;
+  `display_map` maps the backbuffer read/write at fixed user VA
+  `0x0000_4000_0000_0000` (idempotent); `display_present` clips up to 256
+  damage rectangles (an empty list presents the whole screen), converts
+  XRGB8888 to the boot framebuffer's format and blits. It requires a mapped
+  backbuffer. The temporary in-kernel desktop still draws directly to the
+  framebuffer and does not use the backbuffer yet.
+- **Input (`kernel/src/input.rs`):** the keyboard IRQ handler and the timer
+  mouse poller push into a 256-entry `InputEvent` queue (key codes with
+  modifier bits, pointer moves, button press/release, wheel). `input_read`
+  drains it, blocks on `WaitReason::Input` when empty, or returns `-EAGAIN`
+  with `CALL_NONBLOCK`; wakeups come from the keyboard IRQ and timer ticks.
+- **Scheduling:** `TaskState::Blocked` with `WaitReason::Child`, `Channel`
+  and `Input` removes a task from the ready queue; `wake_blocked_on` and
+  `wake_all_blocked` resume it. Every switch and block saves/restores the
+  task's x87/SSE state (`FXSAVE64`/`FXRSTOR64`).
+- **L4 fix (`kernel/src/memory.rs`, `kernel/src/address_space.rs`):**
+  `memory::init` captures `KERNEL_ROOT_L4` from the boot CR3 before any
+  address-space switch and pre-creates the shared kernel L3 table for the
+  task-stack region (`0x5555_5555_0000`, L4 index `0xAA`). `AddressSpace::new`
+  copies kernel entries from that root rather than whatever CR3 is active,
+  so a child spawned from ring 3 no longer inherits private high mappings or
+  faults on its kernel stack.
+
+**Boot initrd:** GRUB loads `/boot/zeybros.initrd` as Multiboot2 `module2`.
+`boot_info.rs` parses up to four module tags; `memory::init` reserves their
+physical ranges before the frame allocator runs. `kernel/src/vfs/initrd.rs`
+validates the `XINITRD1` header, entry count, payload bounds, canonical
+absolute paths, non-empty paths, UTF-8 and duplicates before writing a single
+file into ramfs. `tools/make-initrd.py` builds the archive; the release
+initrd is 24,182 bytes containing `/bin/zeybros-smoke`. Boot logs
+`[ ok ] initrd: 1 files (23 KiB) mounted`.
+
+**Profiles:** the `xdos` package has `compat` (default) and `minimal`
+features. `compat` compiles the temporary in-kernel desktop, apps, games,
+shell, command layer and counter tasks; `minimal` compiles all of them out
+(`build-windows.ps1 iso -Minimal`, `--no-default-features --features
+xdos/minimal`) and boots only the kernel, native ABI, display/input, initrd
+and smoke test. `compat` + `minimal` together is a compile error;
+`test-fixtures` is an independent dev-only add-on. The smoke suite
+(`zeybros/smoke/src/main.rs`) runs 103 checks over getpid/write/read,
+open/read/close, mmap/mprotect/munmap, display info/map/damage validation,
+non-blocking input, same-process channels, `--echo` child over channel
+stdio, exit status 7, spawning the PE32+ `/home/admin/hello.exe` child,
+killing a yielding child (status 137) and a deliberate ring-3 page fault in
+a `--fault` child (status 139, logged while the suite continues).
 
 
 PE32+ `.exe` loader and ring-3 user mode
@@ -258,7 +378,9 @@ and painting throughout; user tasks are timer-preempted too. `spawn_pe`,
 freed, and process teardown closes its Win32 file and find handles.
 
 - **Address space (`kernel/src/address_space.rs`)**: `AddressSpace::new` allocates
-  a fresh L4, copies the kernel's higher-half entries, allocates a private
+  a fresh L4, copies the shared kernel entries from the root L4 captured at
+  `memory::init` (`memory::kernel_root_l4()`, never the currently active
+  CR3), allocates a private
   copy of the low 512 GiB L3 and copies only `L3[0]` (the low 1 GiB
   supervisor identity map) into it, and sets `PAGE_USER` on L4[0]. Every
   mapping allocates private intermediate tables and user data frames, all
@@ -526,7 +648,13 @@ Memory layout
 - **Kernel heap:** fixed 2 MiB window mapped at boot at `0x4444_4444_0000`.
 - **Kernel task stacks:** 16 KiB (4 pages) plus one unmapped guard page per
   task in a supervisor-only region based at `0x5555_5555_0000`; allocated
-  on demand, freed after the task has been switched off its stack.
+  on demand, freed after the task has been switched off its stack. The L3
+  entry for this region (L4 index `0xAA`) is pre-created in the shared
+  kernel root at boot (`ensure_kernel_l4_entry`) so every address space
+  reaches the same stacks.
+- **Shared display backbuffer:** `0x0000_4000_0000_0000` (L4 index `0x80`),
+  1024x768x4 = 3 MiB, mapped read/write into ring-3 processes by
+  `SYS_DISPLAY_MAP`; frames are reference-counted.
 - **User mappings** live below `0x8000_0000_0000` in each process's private
   low L3 copy:
   - API thunk page: `0x7000_0000` (1.75 GiB, one page, 50 48-byte stubs);
@@ -539,7 +667,10 @@ Memory layout
     the relocated default `0x1_4000_0000`;
   - `VirtualAlloc` reservations: explicit page-aligned user addresses
     (`>= 0x1_0000_0000`), or NULL-base search starting at
-    `0x2000_0000_0000` and growing upward below `0x8000_0000_0000`.
+    `0x2000_0000_0000` and growing upward below `0x8000_0000_0000`;
+  - native `mmap` hints/`MAP_FIXED` and the anonymous search live in
+    `0x0000_0200_0000_0000`-`0x0000_0F00_0000_0000` (L4 indices `0x40`-`0x78`,
+    below the backbuffer at `0x80`), capped at 128 MiB per call.
 
   The 1-2 GiB range between the kernel identity window and the stack is
   available for normal 4 KiB user mappings (the API thunk page lives
@@ -553,8 +684,8 @@ Known limitations
 - **Memory is addressable up to 64 GiB, not beyond.** The boot direct map
   and frame allocator cover 64 GiB of physical memory; RAM above that is
   ignored. Usable RAM is bounded by the firmware memory map and test
-  machine (256 MiB and 2 GiB in QEMU BIOS, 256 MiB in QEMU UEFI and 1024 MiB
-  in VirtualBox were verified).
+  machine (256 MiB and 2 GiB in QEMU BIOS, 256 MiB in QEMU UEFI were
+  verified for v0.5.0; VirtualBox was verified for v0.4.1).
   There is no memory hotplug, NUMA or high-memory remapping.
 - **`active_level4_table()` hands out `&'static mut` repeatedly**, which is
   technically aliasing UB. It is a pragmatic bring-up shortcut and works in
@@ -575,13 +706,21 @@ Known limitations
 - **Process heap pages are not freed individually.** `HeapFree` recycles
   blocks inside the 768 MiB arena; mapped pages return to the frame
   allocator only when the process exits.
-- **Software compositor only.** Everything is rendered to a single linear
-  framebuffer (accessed through the direct map) with no hardware
-  acceleration, double buffering or vsync: full-screen redraws are
-  expensive under pure emulation (TCG), and screen tearing is possible.
-  Clock ticks avoid full redraws, app updates are throttled, and 0.2.1
-  added span-based circles plus visible-strip-only shadows, which keeps the
-  desktop usable.
+- **Software compositor only.** Everything is rendered in software with no
+  hardware acceleration or vsync. Since 0.5.0 the kernel owns a shared
+  XRGB8888 backbuffer for ring-3 clients (`display_map`/`display_present`),
+  but the temporary in-kernel desktop still draws directly to the single
+  linear framebuffer, so full-screen redraws remain expensive under pure
+  emulation (TCG) and screen tearing is possible. Clock ticks avoid full
+  redraws, app updates are throttled, and span-based circles plus
+  visible-strip-only shadows keep the desktop usable. Porting the compositor
+  to Zeybros ring 3 is the next milestone.
+- **Native ABI gaps.** `mmap` is anonymous-only (file-backed mappings return
+  `-ENODEV`); `MAP_SHARED` anonymous mappings currently use private backing
+  until file-backed mappings land. `spawn` supports stdio handle
+  redirection, argv/envp and ELF64 or PE32+ images, but there is no
+  filesystem handle passing beyond stdio, no `exec`-in-place, no signals
+  beyond `SIGKILL`/`SIGTERM`, and no process groups or sessions.
 - **CMOS RTC wall clock, no timezone or NTP.** The panel and `date`/`time`
   read the CMOS MC146818 RTC (polled); there is no timezone conversion,
   daylight-saving handling or network time sync.
@@ -619,12 +758,18 @@ Known limitations
   in-memory ramfs and is lost on reboot. Regression fixtures are gated
   behind the `test-fixtures` Cargo feature and must not be included in
   release images.
-- **One user process at a time, single CPU.** User processes are preempted
-  by the timer alongside kernel tasks and ring-3 faults terminate only the
-  faulting process (exit code 139), but the shell runs one `.exe` to
-  completion before starting another, there is no `waitpid`/job API, and
-  there is no SMP. Win32 file/find handles and environment/cwd changes are
-  per-process; handles are reclaimed at process exit.
+- **The desktop is still in-kernel in the `compat` profile.** The 0.5.0
+  workspace enforces the kernel/userland source boundary (`zeybros-abi` is
+  the only userland crate linked into `xdos`) and the `minimal` profile
+  proves the kernel boots without any GUI, but the temporary desktop, apps
+  and shell still live in `kernel/src/gui`, `apps`, `cmd` and `console`
+  under the default profile. They move to a ring-3 Zeybros Desktop
+  compositor in the next release.
+- **Legacy shell runs one `.exe` at a time.** The cmd.exe-style shell still
+  runs one PE job to completion before starting the next, and the Win32
+  process-creation API is absent. Native ring-3 processes, however, can
+  `spawn` multiple children, `wait` on them and `kill` them (demonstrated
+  by `zeybros-smoke`). There is still no SMP.
 
 
 Next steps
@@ -632,22 +777,32 @@ Next steps
 
 The natural order from here:
 
-1. **More user-mode ABI** - add the remaining wide file APIs (`DeleteFileW`,
-   `GetFileAttributesW`, `FindFirstFileW`/`FindNextFileW`,
-   `CreateDirectoryW`), file management and directory handles, then
+1. **Zeybros Desktop in ring 3 (v0.6.0)** - port the compositor and window
+   manager, top panel, dock/start menu and built-in apps out of
+   `kernel/src/{gui,apps,cmd,console}` into a single ring-3 Zeybros process
+   using the 0.5.0 ABI (`display_map`/`display_present`, `input_read`,
+   `spawn` for PE `.exe` apps, channels for IPC), and drop the temporary
+   in-kernel desktop from release images.
+2. **Liquid Glass redesign (v0.7.0)** - cached software blur, aurora
+   mint/cyan/indigo palette, anti-aliased open-licensed UI font atlas
+   (Terminal keeps CP437 VGA font), traffic-light window controls, centered
+   titles, resize/snap.
+3. **More user-mode ABI** - file-backed `mmap`, `MAP_SHARED` backing,
+   signals beyond KILL/TERM, the remaining wide Win32 file APIs
+   (`DeleteFileW`, `GetFileAttributesW`, `FindFirstFileW`/`FindNextFileW`,
+   `CreateDirectoryW`), file management/directory handles, then
    threads/TLS and SEH, grow the `KERNEL32`/`ucrtbase` surface beyond the
-   current 50 functions, support named imports from more DLLs and a simple
-   DLL loader, add a process-creation API and a tiny userland toolchain/test
-   suite. Real Windows apps remain far out of scope, but more small PE
+   current 50 functions, named imports from more DLLs and a simple DLL
+   loader. Real Windows apps remain far out of scope, but more small PE
    programs can be supported incrementally.
-2. **Persistent storage** - a block driver and simple on-disk filesystem on
+4. **Persistent storage** - a block driver and simple on-disk filesystem on
    top of the ramfs VFS layer, so `.exe` files and user data can be loaded
    from disk instead of being embedded.
-3. **More hardware** - bind the e1000 NIC found by PCI, PS/2 mouse IRQs,
+5. **More hardware** - bind the e1000 NIC found by PCI, PS/2 mouse IRQs,
    RTC update interrupts, and USB/virtio input.
-4. **Memory and graphics polish** - grow the kernel heap beyond 2 MiB,
+6. **Memory and graphics polish** - grow the kernel heap beyond 2 MiB,
    return freed process-heap pages early, damaged-rectangle-only
-   compositing, double buffering, more scalable fonts and theme assets.
+   compositing in the ring-3 compositor, vsync where available.
 
 Adding C modules is also straightforward whenever you want them: a `build.rs`
 using the `cc` crate compiles `csrc/*.c` freestanding, and Rust calls in

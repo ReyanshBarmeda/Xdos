@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "xdos"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "zeybros-abi",
 ]
@@ -12,3 +12,10 @@ dependencies = [
 [[package]]
 name = "zeybros-abi"
 version = "0.1.0"
+
+[[package]]
+name = "zeybros-smoke"
+version = "0.1.0"
+dependencies = [
+ "zeybros-abi",
+]

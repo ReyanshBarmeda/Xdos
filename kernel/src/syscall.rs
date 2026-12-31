@@ -1,11 +1,19 @@
 //! System call dispatch — numbers and shared error codes live in the
 //! `zeybros-abi` crate (`zeybros/abi/src/syscall.rs`).
 
-use crate::task::TaskKind;
-use crate::{ipc, keyboard, print, println, scheduler, security, serial, vfs};
+use crate::handle::Handle;
+use crate::memory::{MapError, PAGE_SIZE};
+use crate::process::{HandleKind, Process, WaitProbe};
+use crate::task::{TaskKind, WaitReason};
+use crate::{
+    channel, display, input, ipc, keyboard, print, println, scheduler, security, serial, vfs,
+};
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::slice;
+use core::mem::size_of;
+use zeybros_abi::types::{ChannelPair, DamageRect, DisplayInfo, InputEvent, StdioHandles};
 
 pub use zeybros_abi::syscall::*;
 
@@ -69,10 +77,23 @@ pub extern "C" fn syscall_dispatch(
         SYS_YIELD => sys_yield(),
         SYS_OPEN => sys_open(a1),
         SYS_CLOSE => sys_close(a1),
+        SYS_MMAP => sys_mmap(a1, a2, a3, a4, a5, a6),
+        SYS_MPROTECT => sys_mprotect(a1, a2, a3),
+        SYS_MUNMAP => sys_munmap(a1, a2),
         SYS_IPC_SEND => sys_ipc_send(a1, a2),
         SYS_IPC_RECV => sys_ipc_recv(a1, a2),
         SYS_GETPID => sys_getpid(),
+        SYS_SPAWN => sys_spawn(a1, a2, a3, a4, a5),
         SYS_EXIT => sys_exit(a1),
+        SYS_WAIT => sys_wait(a1, a2),
+        SYS_KILL => sys_kill(a1, a2),
+        SYS_CHANNEL_CREATE => sys_channel_create(a1),
+        SYS_CHANNEL_SEND => sys_channel_send(a1, a2, a3, a4),
+        SYS_CHANNEL_RECV => sys_channel_recv(a1, a2, a3, a4),
+        SYS_DISPLAY_INFO => sys_display_info(a1),
+        SYS_DISPLAY_MAP => sys_display_map(a1),
+        SYS_DISPLAY_PRESENT => sys_display_present(a1, a2, a3),
+        SYS_INPUT_READ => sys_input_read(a1, a2, a3),
         SYS_WIN_GETSTDHANDLE => sys_win_getstdhandle(a1),
         SYS_WIN_WRITEFILE => sys_win_writefile(a1, a2, a3, a4, a5),
         SYS_WIN_EXITPROCESS => sys_exit(a1),
@@ -124,76 +145,228 @@ pub extern "C" fn syscall_dispatch(
     }
 }
 
-fn sys_write(fd: u64, buf_ptr: u64, len: u64) -> i64 {
-    if security::verify_user_buffer(buf_ptr, len).is_err() {
-        return -EFAULT;
+const MAX_IO_CHUNK: usize = CHANNEL_CAPACITY as usize;
+const MAX_NATIVE_PATH: usize = 1024;
+const MAX_NATIVE_ARG: usize = 4096;
+
+/// Copy a bounded NUL-terminated UTF-8 string out of user memory, checking
+/// every byte with the page-table-backed user pointer validator.
+fn copy_user_string(ptr: u64, max: usize) -> Result<String, i64> {
+    if ptr == 0 {
+        return Err(-EFAULT);
     }
+    let mut bytes = Vec::new();
+    loop {
+        if bytes.len() >= max {
+            return Err(-ENAMETOOLONG);
+        }
+        let addr = ptr.checked_add(bytes.len() as u64).ok_or(-EFAULT)?;
+        if !user_ok(addr, 1) {
+            return Err(-EFAULT);
+        }
+        let b = unsafe { *(addr as *const u8) };
+        if b == 0 {
+            break;
+        }
+        bytes.push(b);
+    }
+    String::from_utf8(bytes).map_err(|_| -EINVAL)
+}
+
+/// Read a NULL-terminated user array of string pointers.
+fn copy_user_string_array(ptr: u64, max_entries: usize) -> Result<Vec<String>, i64> {
+    let mut out = Vec::new();
+    if ptr == 0 {
+        return Ok(out);
+    }
+    for i in 0..max_entries {
+        let slot = ptr
+            .checked_add((i * 8) as u64)
+            .ok_or(-EFAULT)?;
+        if !user_ok(slot, 8) {
+            return Err(-EFAULT);
+        }
+        let str_ptr = unsafe { core::ptr::read_unaligned(slot as *const u64) };
+        if str_ptr == 0 {
+            return Ok(out);
+        }
+        out.push(copy_user_string(str_ptr, MAX_NATIVE_ARG)?);
+    }
+    Err(-EINVAL)
+}
+
+fn map_mem_errno(e: MapError) -> i64 {
+    match e {
+        MapError::OutOfFrames | MapError::NotMapped => -ENOMEM,
+        MapError::AlreadyMapped | MapError::InvalidAddress => -EINVAL,
+        MapError::ParentIsHugePage | MapError::KernelReserved => -EPERM,
+    }
+}
+
+fn write_user_bytes(ptr: u64, src: &[u8]) {
+    if !src.is_empty() {
+        unsafe {
+            core::ptr::copy_nonoverlapping(src.as_ptr(), ptr as *mut u8, src.len());
+        }
+    }
+}
+
+fn current_handle_kind(fd: u64) -> Result<HandleKind, i64> {
+    match scheduler::with_current_process(|p| p.handle_kind(fd)) {
+        Some(Some(kind)) => Ok(kind),
+        _ => Err(-EBADF),
+    }
+}
+
+fn channel_send_ep(ep: crate::channel::ChannelEndpoint, data: &[u8], nonblock: bool) -> i64 {
+    loop {
+        match channel::try_send(ep, data) {
+            channel::SendOutcome::Wrote(n) => return n as i64,
+            channel::SendOutcome::Closed => return -EPIPE,
+            channel::SendOutcome::WouldBlock => {
+                if nonblock {
+                    return -EAGAIN;
+                }
+                scheduler::block_current(WaitReason::Channel);
+            }
+        }
+    }
+}
+
+fn channel_recv_ep(ep: crate::channel::ChannelEndpoint, buf: &mut [u8], nonblock: bool) -> i64 {
+    loop {
+        match channel::try_recv(ep, buf) {
+            channel::RecvOutcome::Read(n) => return n as i64,
+            channel::RecvOutcome::Eof => return 0,
+            channel::RecvOutcome::WouldBlock => {
+                if nonblock {
+                    return -EAGAIN;
+                }
+                scheduler::block_current(WaitReason::Channel);
+            }
+        }
+    }
+}
+
+fn sys_write(fd: u64, buf_ptr: u64, len: u64) -> i64 {
+    let kind = match current_handle_kind(fd) {
+        Ok(k) => k,
+        Err(e) => return e,
+    };
     if len == 0 {
         return 0;
     }
-    let buf = unsafe { slice::from_raw_parts(buf_ptr as *const u8, len as usize) };
-    match fd {
-        FD_SERIAL => {
+    match kind {
+        HandleKind::Serial => {
+            if !user_ok(buf_ptr, len) {
+                return -EFAULT;
+            }
+            let buf = unsafe { slice::from_raw_parts(buf_ptr as *const u8, len as usize) };
             for &b in buf {
                 serial::write_byte(b);
             }
             len as i64
         }
-        FD_VGA => {
+        HandleKind::Vga => {
+            if !user_ok(buf_ptr, len) {
+                return -EFAULT;
+            }
+            let buf = unsafe { slice::from_raw_parts(buf_ptr as *const u8, len as usize) };
             for &b in buf {
                 print!("{}", b as char);
             }
             len as i64
         }
-        _ => -EINVAL,
+        HandleKind::Channel(ep) => {
+            let n = (len as usize).min(MAX_IO_CHUNK);
+            if !user_ok(buf_ptr, n as u64) {
+                return -EFAULT;
+            }
+            let data = unsafe { slice::from_raw_parts(buf_ptr as *const u8, n) }.to_vec();
+            channel_send_ep(ep, &data, false)
+        }
+        HandleKind::Stdin | HandleKind::File | HandleKind::Other => -EBADF,
     }
 }
 
 fn sys_read(fd: u64, buf_ptr: u64, len: u64) -> i64 {
-    if security::verify_user_buffer(buf_ptr, len).is_err() {
-        return -EFAULT;
-    }
+    let kind = match current_handle_kind(fd) {
+        Ok(k) => k,
+        Err(e) => return e,
+    };
     if len == 0 {
         return 0;
     }
-    match fd {
-        FD_STDIN => match keyboard::pop_char() {
-            Some(ch) => {
-                unsafe {
-                    *(buf_ptr as *mut u8) = ch as u8;
-                }
-                1
+    match kind {
+        HandleKind::Stdin => {
+            if !user_ok(buf_ptr, 1) {
+                return -EFAULT;
             }
-            None => 0,
-        },
-        _ => {
-            let buf = unsafe { slice::from_raw_parts_mut(buf_ptr as *mut u8, len as usize) };
-            match vfs::read(fd as u32, buf) {
-                Ok(n) => n as i64,
-                Err(e) => e,
+            match keyboard::pop_char() {
+                Some(ch) => {
+                    unsafe {
+                        *(buf_ptr as *mut u8) = ch;
+                    }
+                    1
+                }
+                None => 0,
             }
         }
+        HandleKind::File => {
+            let n = (len as usize).min(MAX_IO_CHUNK);
+            if !user_ok(buf_ptr, n as u64) {
+                return -EFAULT;
+            }
+            let mut tmp = vec![0u8; n];
+            let result = scheduler::with_current_process(|p| p.read_file_handle(fd, &mut tmp));
+            match result {
+                Some(Ok(got)) => {
+                    write_user_bytes(buf_ptr, &tmp[..got]);
+                    got as i64
+                }
+                Some(Err(e)) => e,
+                None => -EBADF,
+            }
+        }
+        HandleKind::Channel(ep) => {
+            let n = (len as usize).min(MAX_IO_CHUNK);
+            if !user_ok(buf_ptr, n as u64) {
+                return -EFAULT;
+            }
+            let mut tmp = vec![0u8; n];
+            let got = channel_recv_ep(ep, &mut tmp, false);
+            if got > 0 {
+                write_user_bytes(buf_ptr, &tmp[..got as usize]);
+            }
+            got
+        }
+        HandleKind::Serial | HandleKind::Vga | HandleKind::Other => -EBADF,
     }
 }
 
 fn sys_open(path_ptr: u64) -> i64 {
-    if path_ptr == 0 {
-        return -EFAULT;
-    }
-    let path = match user_cstr(path_ptr) {
-        Some(p) => p,
-        None => return -EFAULT,
+    let raw = match copy_user_string(path_ptr, MAX_NATIVE_PATH) {
+        Ok(p) => p,
+        Err(e) => return e,
     };
-    match vfs::open(path) {
-        Ok(fd) => fd as i64,
-        Err(e) => e,
+    let path = vfs::normalize_path(&raw);
+    match scheduler::with_current_process(|p| p.open_file_handle(&path)) {
+        Some(Ok(fd)) => fd as i64,
+        Some(Err(e)) => e,
+        None => -EBADF,
     }
 }
 
 fn sys_close(fd: u64) -> i64 {
-    match vfs::close(fd as u32) {
-        Ok(()) => 0,
-        Err(e) => e,
+    let handle = scheduler::with_current_process(|p| p.take_handle(fd));
+    match handle {
+        Some(Some(h)) => {
+            // Released outside the scheduler lock: dropping a channel
+            // handle wakes channel waiters, which takes that lock again.
+            h.release();
+            0
+        }
+        _ => -EBADF,
     }
 }
 
@@ -240,6 +413,550 @@ fn sys_exit(code: u64) -> i64 {
     }
     println!("[xdos] process exit {}", code);
     crate::cpu::halt_loop();
+}
+
+// ---------------------------------------------------------------------
+// Zeybros native ABI: memory, processes, channels, display, input
+// ---------------------------------------------------------------------
+
+const MMAP_SEARCH_BASE: u64 = 0x0000_0002_0000_0000;
+const MMAP_SEARCH_LIMIT: u64 = 0x0000_0F00_0000_0000;
+const MAX_MMAP_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_MEMORY_OP_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_DAMAGE_RECTS: u64 = 256;
+const MAX_INPUT_EVENTS: u64 = 64;
+const MAX_SPAWN_ARGS: usize = 128;
+
+fn page_up(len: u64) -> Option<u64> {
+    len.checked_add(PAGE_SIZE - 1)
+        .map(|v| v & !(PAGE_SIZE - 1))
+}
+
+fn prot_from_bits(prot: u64) -> Result<(bool, bool, bool), i64> {
+    if prot & !(PROT_READ | PROT_WRITE | PROT_EXEC) != 0 {
+        return Err(-EINVAL);
+    }
+    let accessible = prot & (PROT_READ | PROT_WRITE | PROT_EXEC) != 0;
+    Ok((accessible, prot & PROT_WRITE != 0, prot & PROT_EXEC != 0))
+}
+
+fn display_range() -> Option<(u64, u64)> {
+    let info = display::info()?;
+    let size = display::mapping_size(info);
+    Some((display::BACKBUFFER_VA, display::BACKBUFFER_VA + size))
+}
+
+fn overlaps_display(base: u64, len: u64) -> bool {
+    let Some((start, end)) = display_range() else {
+        return false;
+    };
+    let Some(base_end) = base.checked_add(len) else {
+        return true;
+    };
+    base < end && start < base_end
+}
+
+fn find_free_mmap_range(aspace: &crate::address_space::AddressSpace, len: u64) -> Option<u64> {
+    let pages = len / PAGE_SIZE;
+    let mut base = MMAP_SEARCH_BASE;
+    let mut run_start = base;
+    let mut run_pages = 0u64;
+    let mut scanned = 0u64;
+    while base.checked_add(PAGE_SIZE)? <= MMAP_SEARCH_LIMIT && scanned < 4_000_000 {
+        if aspace.is_user_page_mapped(base) || overlaps_display(base, PAGE_SIZE) {
+            run_pages = 0;
+            base += PAGE_SIZE;
+            run_start = base;
+        } else {
+            if run_pages == 0 {
+                run_start = base;
+            }
+            run_pages += 1;
+            if run_pages >= pages {
+                return Some(run_start);
+            }
+            base += PAGE_SIZE;
+        }
+        scanned += 1;
+    }
+    None
+}
+
+fn sys_mmap(addr: u64, len: u64, prot: u64, flags: u64, _fd: u64, offset: u64) -> i64 {
+    let allowed = MAP_SHARED | MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS;
+    if flags & !allowed != 0 {
+        return -EINVAL;
+    }
+    let shared = flags & MAP_SHARED != 0;
+    let private = flags & MAP_PRIVATE != 0;
+    if shared == private {
+        return -EINVAL;
+    }
+    // Stage 1 supports anonymous mappings only; file-backed mappings will
+    // arrive with file descriptors as mmap backing objects.
+    if flags & MAP_ANONYMOUS == 0 {
+        return -ENODEV;
+    }
+    if offset != 0 {
+        return -EINVAL;
+    }
+    let (accessible, writable, executable) = match prot_from_bits(prot) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    if len == 0 {
+        return -EINVAL;
+    }
+    let len = match page_up(len) {
+        Some(v) if v > 0 && v <= MAX_MMAP_BYTES => v,
+        _ => return -ENOMEM,
+    };
+
+    let result = scheduler::with_current_process(|p| -> Result<u64, i64> {
+        let base = if flags & MAP_FIXED != 0 {
+            if addr == 0 || addr & (PAGE_SIZE - 1) != 0 {
+                return Err(-EINVAL);
+            }
+            let end = addr.checked_add(len).ok_or(-EINVAL)?;
+            if end > 0x0000_8000_0000_0000 {
+                return Err(-EINVAL);
+            }
+            if overlaps_display(addr, len) {
+                return Err(-EBUSY);
+            }
+            let mut v = addr;
+            while v < end {
+                if p.address_space.is_user_page_mapped(v) {
+                    return Err(-EEXIST);
+                }
+                v += PAGE_SIZE;
+            }
+            addr
+        } else {
+            let hint = addr & !(PAGE_SIZE - 1);
+            let mut use_hint = false;
+            if addr != 0
+                && hint == addr
+                && hint >= MMAP_SEARCH_BASE
+                && hint < MMAP_SEARCH_LIMIT
+                && !overlaps_display(hint, len)
+            {
+                if let Some(end) = hint.checked_add(len) {
+                    if end <= MMAP_SEARCH_LIMIT {
+                        let mut free = true;
+                        let mut v = hint;
+                        while v < end {
+                            if p.address_space.is_user_page_mapped(v)
+                                || overlaps_display(v, PAGE_SIZE)
+                            {
+                                free = false;
+                                break;
+                            }
+                            v += PAGE_SIZE;
+                        }
+                        use_hint = free;
+                    }
+                }
+            }
+            if use_hint {
+                hint
+            } else {
+                find_free_mmap_range(&p.address_space, len).ok_or(-ENOMEM)?
+            }
+        };
+
+        let pages = len / PAGE_SIZE;
+        let mut i = 0u64;
+        while i < pages {
+            let virt = base + i * PAGE_SIZE;
+            if let Err(e) = p
+                .address_space
+                .alloc_user_page_prot(virt, accessible, writable, executable)
+            {
+                if i > 0 {
+                    p.address_space.free_user_range(base, i * PAGE_SIZE);
+                }
+                return Err(map_mem_errno(e));
+            }
+            i += 1;
+        }
+        Ok(base)
+    });
+
+    match result {
+        Some(Ok(base)) => base as i64,
+        Some(Err(e)) => e,
+        None => -ENOMEM,
+    }
+}
+
+fn sys_mprotect(addr: u64, len: u64, prot: u64) -> i64 {
+    let (accessible, writable, executable) = match prot_from_bits(prot) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    if len == 0 || addr == 0 || addr & (PAGE_SIZE - 1) != 0 {
+        return -EINVAL;
+    }
+    let len = match page_up(len) {
+        Some(v) if v > 0 && v <= MAX_MEMORY_OP_BYTES => v,
+        _ => return -EINVAL,
+    };
+    let result = scheduler::with_current_process(|p| -> Result<(), i64> {
+        let end = addr.checked_add(len).ok_or(-EINVAL)?;
+        if end > 0x0000_8000_0000_0000 {
+            return Err(-EINVAL);
+        }
+        if overlaps_display(addr, len) {
+            return Err(-EBUSY);
+        }
+        let mut v = addr;
+        while v < end {
+            if !p.address_space.is_user_page_mapped(v) {
+                return Err(-ENOMEM);
+            }
+            v += PAGE_SIZE;
+        }
+        let mut v = addr;
+        while v < end {
+            p.address_space
+                .set_user_page_prot(v, accessible, writable, executable)
+                .map_err(map_mem_errno)?;
+            v += PAGE_SIZE;
+        }
+        Ok(())
+    });
+    match result {
+        Some(Ok(())) => 0,
+        Some(Err(e)) => e,
+        None => -ENOMEM,
+    }
+}
+
+fn sys_munmap(addr: u64, len: u64) -> i64 {
+    if len == 0 || addr == 0 || addr & (PAGE_SIZE - 1) != 0 {
+        return -EINVAL;
+    }
+    let len = match page_up(len) {
+        Some(v) if v > 0 && v <= MAX_MEMORY_OP_BYTES => v,
+        _ => return -EINVAL,
+    };
+    let result = scheduler::with_current_process(|p| -> Result<(), i64> {
+        let end = addr.checked_add(len).ok_or(-EINVAL)?;
+        if end > 0x0000_8000_0000_0000 {
+            return Err(-EINVAL);
+        }
+        if overlaps_display(addr, len) {
+            return Err(-EBUSY);
+        }
+        let mut v = addr;
+        while v < end {
+            p.address_space.free_user_page(v);
+            v += PAGE_SIZE;
+        }
+        Ok(())
+    });
+    match result {
+        Some(Ok(())) => 0,
+        Some(Err(e)) => e,
+        None => -ENOMEM,
+    }
+}
+
+fn sys_spawn(path_ptr: u64, argv_ptr: u64, envp_ptr: u64, stdio_ptr: u64, flags: u64) -> i64 {
+    if flags != SPAWN_FLAGS_NONE {
+        return -EINVAL;
+    }
+    let raw = match copy_user_string(path_ptr, MAX_NATIVE_PATH) {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
+    let path = vfs::normalize_path(&raw);
+    let argv = match copy_user_string_array(argv_ptr, MAX_SPAWN_ARGS) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let envp = match copy_user_string_array(envp_ptr, MAX_SPAWN_ARGS) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let stat = match vfs::stat(&path) {
+        Some(s) => s,
+        None => return -ENOENT,
+    };
+    if stat.is_dir {
+        return -EISDIR;
+    }
+    let image = match vfs::read_file(&path) {
+        Some(d) => d,
+        None => return -ENOENT,
+    };
+
+    let stdio = if stdio_ptr != 0 {
+        if !user_ok(stdio_ptr, size_of::<StdioHandles>() as u64) {
+            return -EFAULT;
+        }
+        let sh = unsafe { core::ptr::read_unaligned(stdio_ptr as *const StdioHandles) };
+        let fds = [sh.stdin, sh.stdout, sh.stderr];
+        let duped = scheduler::with_current_process(|p| {
+            if fds.iter().any(|fd| p.handle_kind(*fd).is_none()) {
+                return None;
+            }
+            let stdin = p.dup_handle(fds[0])?;
+            let stdout = p.dup_handle(fds[1])?;
+            let stderr = p.dup_handle(fds[2])?;
+            Some([stdin, stdout, stderr])
+        });
+        match duped {
+            Some(Some(hs)) => Some(hs),
+            _ => return -EBADF,
+        }
+    } else {
+        None
+    };
+
+    let parent_pid = match scheduler::current_pid() {
+        Some(pid) => pid,
+        None => {
+            if let Some(hs) = stdio {
+                for h in hs {
+                    h.release();
+                }
+            }
+            return -ESRCH;
+        }
+    };
+    let name: &'static str = alloc::boxed::Box::leak(path.clone().into_boxed_str());
+    // Keep the child from running (and exiting) between spawning and the
+    // parent registering it in its child table.
+    let result = crate::cpu::without_interrupts(|| -> Result<u64, i64> {
+        let pid = Process::spawn_native(name, &image, &argv, &envp, parent_pid, stdio)?;
+        scheduler::with_current_process(|p| p.add_child(pid));
+        Ok(pid)
+    });
+    match result {
+        Ok(pid) => pid as i64,
+        Err(e) => e,
+    }
+}
+
+fn sys_wait(pid_bits: u64, status_ptr: u64) -> i64 {
+    if status_ptr != 0 && !user_ok(status_ptr, 4) {
+        return -EFAULT;
+    }
+    let pid = pid_bits as i64;
+    loop {
+        match scheduler::with_current_process(|p| p.try_wait_child(pid)) {
+            Some(WaitProbe::Reaped(child, status)) => {
+                if status_ptr != 0 {
+                    store_u32(status_ptr, status as i32 as u32);
+                }
+                return child as i64;
+            }
+            Some(WaitProbe::StillRunning) => {
+                scheduler::block_current(WaitReason::Child);
+            }
+            Some(WaitProbe::NoChild) | None => return -ECHILD,
+        }
+    }
+}
+
+fn sys_kill(pid: u64, sig: u64) -> i64 {
+    if sig != SIGKILL && sig != SIGTERM {
+        return -EINVAL;
+    }
+    if pid == 0 {
+        return -ESRCH;
+    }
+    if scheduler::current_pid() == Some(pid) {
+        if scheduler::current_process_kind() == Some(TaskKind::User) {
+            scheduler::exit_current_user_with_status(128 + sig as i64);
+        }
+        return -EPERM;
+    }
+    if scheduler::kill_user_process_with_signal(pid, sig) {
+        0
+    } else {
+        -ESRCH
+    }
+}
+
+fn sys_channel_create(pair_ptr: u64) -> i64 {
+    if !user_ok(pair_ptr, size_of::<ChannelPair>() as u64) {
+        return -EFAULT;
+    }
+    let (a, b) = channel::create();
+    let handles = scheduler::with_current_process(|p| {
+        (
+            p.alloc_handle(Handle::Channel(a)),
+            p.alloc_handle(Handle::Channel(b)),
+        )
+    });
+    match handles {
+        Some((fa, fb)) => {
+            let pair = ChannelPair { a: fa, b: fb };
+            unsafe {
+                core::ptr::write_unaligned(pair_ptr as *mut ChannelPair, pair);
+            }
+            0
+        }
+        None => {
+            channel::endpoint_unref(a);
+            channel::endpoint_unref(b);
+            -EPERM
+        }
+    }
+}
+
+fn channel_handle(fd: u64) -> Result<crate::channel::ChannelEndpoint, i64> {
+    match scheduler::with_current_process(|p| p.channel_endpoint(fd)) {
+        Some(Some(ep)) => Ok(ep),
+        _ => Err(-EBADF),
+    }
+}
+
+fn sys_channel_send(fd: u64, buf_ptr: u64, len: u64, flags: u64) -> i64 {
+    if flags & !CALL_NONBLOCK != 0 {
+        return -EINVAL;
+    }
+    let ep = match channel_handle(fd) {
+        Ok(ep) => ep,
+        Err(e) => return e,
+    };
+    if len == 0 {
+        return 0;
+    }
+    let n = (len as usize).min(MAX_IO_CHUNK);
+    if !user_ok(buf_ptr, n as u64) {
+        return -EFAULT;
+    }
+    let data = unsafe { slice::from_raw_parts(buf_ptr as *const u8, n) }.to_vec();
+    channel_send_ep(ep, &data, flags & CALL_NONBLOCK != 0)
+}
+
+fn sys_channel_recv(fd: u64, buf_ptr: u64, len: u64, flags: u64) -> i64 {
+    if flags & !CALL_NONBLOCK != 0 {
+        return -EINVAL;
+    }
+    let ep = match channel_handle(fd) {
+        Ok(ep) => ep,
+        Err(e) => return e,
+    };
+    if len == 0 {
+        return 0;
+    }
+    let n = (len as usize).min(MAX_IO_CHUNK);
+    if !user_ok(buf_ptr, n as u64) {
+        return -EFAULT;
+    }
+    let mut tmp = vec![0u8; n];
+    let got = channel_recv_ep(ep, &mut tmp, flags & CALL_NONBLOCK != 0);
+    if got > 0 {
+        write_user_bytes(buf_ptr, &tmp[..got as usize]);
+    }
+    got
+}
+
+fn sys_display_info(info_ptr: u64) -> i64 {
+    if !user_ok(info_ptr, size_of::<DisplayInfo>() as u64) {
+        return -EFAULT;
+    }
+    let Some(info) = display::info() else {
+        return -ENODEV;
+    };
+    unsafe {
+        core::ptr::write_unaligned(info_ptr as *mut DisplayInfo, info);
+    }
+    0
+}
+
+fn sys_display_map(flags: u64) -> i64 {
+    if flags != 0 {
+        return -EINVAL;
+    }
+    if display::info().is_none() {
+        return -ENODEV;
+    }
+    let result = scheduler::with_current_process(|p| -> Result<u64, i64> {
+        if let Some(base) = p.display_base {
+            return Ok(base);
+        }
+        let base = display::map_backbuffer(&mut p.address_space).map_err(map_mem_errno)?;
+        p.display_base = Some(base);
+        Ok(base)
+    });
+    match result {
+        Some(Ok(base)) => base as i64,
+        Some(Err(e)) => e,
+        None => -ENOMEM,
+    }
+}
+
+fn sys_display_present(rects_ptr: u64, count: u64, flags: u64) -> i64 {
+    if flags != 0 {
+        return -EINVAL;
+    }
+    if count > MAX_DAMAGE_RECTS {
+        return -EINVAL;
+    }
+    let mapped = scheduler::with_current_process(|p| p.display_base.is_some());
+    if mapped != Some(true) {
+        return -EACCES;
+    }
+    let mut rects = Vec::new();
+    if count > 0 {
+        let bytes = count
+            .checked_mul(size_of::<DamageRect>() as u64)
+            .unwrap_or(u64::MAX);
+        if !user_ok(rects_ptr, bytes) {
+            return -EFAULT;
+        }
+        for i in 0..count as usize {
+            let r = unsafe {
+                core::ptr::read_unaligned(
+                    (rects_ptr as *const DamageRect).add(i),
+                )
+            };
+            rects.push(r);
+        }
+    }
+    match display::present(&rects) {
+        Ok(()) => 0,
+        Err(e) => e,
+    }
+}
+
+fn sys_input_read(events_ptr: u64, max_events: u64, flags: u64) -> i64 {
+    if flags & !CALL_NONBLOCK != 0 {
+        return -EINVAL;
+    }
+    if max_events == 0 {
+        return 0;
+    }
+    let max = (max_events.min(MAX_INPUT_EVENTS)) as usize;
+    let bytes = max
+        .checked_mul(size_of::<InputEvent>())
+        .unwrap_or(usize::MAX);
+    if !user_ok(events_ptr, bytes as u64) {
+        return -EFAULT;
+    }
+    let nonblock = flags & CALL_NONBLOCK != 0;
+    let mut events: Vec<InputEvent> = Vec::with_capacity(max);
+    loop {
+        events.clear();
+        input::drain(&mut events, max);
+        if !events.is_empty() {
+            let out = unsafe {
+                slice::from_raw_parts(events.as_ptr() as *const u8, events.len() * size_of::<InputEvent>())
+            };
+            write_user_bytes(events_ptr, out);
+            return events.len() as i64;
+        }
+        if nonblock {
+            return -EAGAIN;
+        }
+        scheduler::block_current(WaitReason::Input);
+    }
 }
 
 /// `GetStdHandle(nStdHandle)`: map the three Windows pseudo-handles
@@ -1301,18 +2018,4 @@ fn sys_win_virtualfree(addr: u64, size: u64, free_type: u64) -> i64 {
         p.win32_virtual_free(addr, size, free_type as u32) as i64
     })
     .unwrap_or(0)
-}
-
-fn user_cstr(ptr: u64) -> Option<&'static str> {
-    unsafe {
-        let mut len = 0usize;
-        while *(ptr as *const u8).add(len) != 0 {
-            len += 1;
-            if len > 256 {
-                return None;
-            }
-        }
-        let bytes = slice::from_raw_parts(ptr as *const u8, len);
-        core::str::from_utf8(bytes).ok()
-    }
 }

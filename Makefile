@@ -2,11 +2,13 @@ TARGET      := x86_64-xdos
 BUILD       := build
 KERNEL      := $(BUILD)/xdos.bin
 ISO         := $(BUILD)/xdos.iso
+SMOKE       := $(BUILD)/zeybros-smoke
+INITRD      := $(BUILD)/zeybros.initrd
 RUST_LIB    := target/$(TARGET)/release/libxdos.a
 BOOT_DIR    := kernel/boot
 DISTRO_DIR  := distro
 
-.PHONY: all kernel iso run run-serial debug clean rustlib
+.PHONY: all kernel iso run run-serial debug clean rustlib smoke
 
 all: iso
 
@@ -37,9 +39,18 @@ kernel: $(BUILD)/boot.o $(BUILD)/long_mode_start.o $(BUILD)/context_switch.o $(B
 		$(BUILD)/boot.o $(BUILD)/long_mode_start.o $(BUILD)/context_switch.o \
 		$(BUILD)/syscall_entry.o $(BUILD)/usermode_entry.o $(RUST_LIB)
 
-iso: kernel
+smoke:
+	cargo rustc -Zjson-target-spec --release -p zeybros-smoke --bin zeybros-smoke -- \
+		-C link-arg=-Tzeybros/smoke/linker.ld
+	cp target/$(TARGET)/release/zeybros-smoke $(SMOKE)
+
+$(INITRD): smoke
+	python3 tools/make-initrd.py $(INITRD) /bin/zeybros-smoke=$(SMOKE)
+
+iso: kernel $(INITRD)
 	mkdir -p $(BUILD)/isofiles/boot/grub
 	cp $(KERNEL) $(BUILD)/isofiles/boot/xdos.bin
+	cp $(INITRD) $(BUILD)/isofiles/boot/zeybros.initrd
 	cp $(DISTRO_DIR)/grub.cfg $(BUILD)/isofiles/boot/grub/grub.cfg
 	rm -rf $(BUILD)/isofiles/boot/grub/theme
 	cp -r $(DISTRO_DIR)/theme $(BUILD)/isofiles/boot/grub/theme

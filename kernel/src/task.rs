@@ -15,7 +15,7 @@ pub const STACK_SIZE: u64 = 16 * 1024;
 
 /// Virtual region task stacks are carved out of — clear of both the
 /// boot identity map (below 1 GiB) and the kernel heap (0x4444_...).
-const TASK_STACK_REGION_BASE: u64 = 0x_5555_5555_0000;
+pub const TASK_STACK_REGION_BASE: u64 = 0x_5555_5555_0000;
 
 static NEXT_TASK_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -33,6 +33,63 @@ extern "C" {
 pub enum TaskState {
     Ready,
     Running,
+    /// Waiting inside a syscall (`wait`, channel I/O, display input). The
+    /// task sits in the scheduler's blocked list until a waker moves it
+    /// back to the ready queue.
+    Blocked,
+}
+
+/// Why a task is blocked. Wakers can target one kind (the timer wakes
+/// `Input` waiters so they can poll the mouse) or every kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitReason {
+    /// Waiting for a child process to exit (`SYS_WAIT`).
+    Child,
+    /// Waiting for channel data, buffer space or EOF.
+    Channel,
+    /// Waiting for keyboard/mouse events.
+    Input,
+}
+
+/// An x87+SSE save area in the layout used by `FXSAVE64`/`FXRSTOR64`.
+/// Every task owns one so preemption preserves floating point and SIMD
+/// register state across context switches.
+#[repr(C, align(16))]
+pub struct FpuState {
+    data: [u8; 512],
+}
+
+impl FpuState {
+    /// Power-on style state: x87 control word `0x037F` (all exceptions
+    /// masked, 64-bit precision), MXCSR `0x1F80` (all SSE exceptions
+    /// masked, round to nearest).
+    pub fn new() -> Self {
+        let mut data = [0u8; 512];
+        data[0] = 0x7F;
+        data[1] = 0x03;
+        data[24] = 0x80;
+        data[25] = 0x1F;
+        FpuState { data }
+    }
+
+    /// Save the live FPU/SIMD state into this task's save area.
+    ///
+    /// # Safety
+    /// Must run on the CPU that currently owns the live FPU state, with
+    /// interrupts disabled (the scheduler calls it immediately before a
+    /// context switch).
+    pub unsafe fn save(&mut self) {
+        crate::cpu::fxsave(self.data.as_mut_ptr());
+    }
+
+    /// Load this task's FPU/SIMD state onto the CPU.
+    ///
+    /// # Safety
+    /// Must run with interrupts disabled immediately before switching to
+    /// the task that owns this state.
+    pub unsafe fn restore(&self) {
+        crate::cpu::fxrstor(self.data.as_ptr());
+    }
 }
 
 pub struct Task {
@@ -50,6 +107,10 @@ pub struct Task {
     /// Heap-owned `Process` for a user task (null for kernel threads);
     /// freed by the scheduler when the task exits.
     pub process: *mut crate::process::Process,
+    /// x87/SSE state, swapped on every context switch.
+    pub fpu: FpuState,
+    /// Set while the task is in the scheduler's blocked list.
+    pub blocked_on: Option<WaitReason>,
     rsp: u64,
 }
 
@@ -102,6 +163,8 @@ impl Task {
             cr3,
             kernel_stack_top,
             process,
+            fpu: FpuState::new(),
+            blocked_on: None,
             rsp,
         })
     }

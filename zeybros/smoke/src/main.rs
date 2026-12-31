@@ -1,0 +1,803 @@
+//! Zeybros Stage 1 native-ABI smoke test (ring-3 ELF).
+//!
+//! Packed into `zeybros.initrd` by `tools/make-initrd.py` and spawned by
+//! the kernel after boot. It exercises every Stage 1 syscall surface:
+//! handles/files, mmap/mprotect/munmap, spawn/wait/kill, channels (same
+//! process and across processes via stdio), display backbuffer + present,
+//! non-blocking input, argument passing, exit statuses and fault
+//! isolation. Each check prints only on failure; the kernel serial log
+//! receives the final PASS/FAIL summary.
+//!
+//! The same binary doubles as the test child: `--echo` echoes stdin to
+//! stdout over inherited channel handles, `--exit7` exits with 7,
+//! `--sleep` yields forever (for SYS_KILL) and `--fault` faults in ring 3.
+
+#![no_std]
+#![no_main]
+
+use core::arch::{asm, global_asm};
+use core::panic::PanicInfo;
+use zeybros_abi::syscall::*;
+use zeybros_abi::types::*;
+
+global_asm!(
+    ".section .text._start",
+    ".global _start",
+    "_start:",
+    "xor rbp, rbp",
+    "mov rdi, [rsp]",
+    "lea rsi, [rsp + 8]",
+    "and rsp, -16",
+    "call rust_main",
+    "ud2",
+);
+
+#[inline(always)]
+unsafe fn syscall6(num: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64) -> i64 {
+    let ret: i64;
+    asm!(
+        "syscall",
+        inlateout("rax") num as i64 => ret,
+        in("rdi") a1,
+        in("rsi") a2,
+        in("rdx") a3,
+        in("r10") a4,
+        in("r8") a5,
+        in("r9") a6,
+        lateout("rcx") _,
+        lateout("r11") _,
+        options(nostack),
+    );
+    ret
+}
+
+fn sys_write(fd: u64, buf: *const u8, len: u64) -> i64 {
+    unsafe { syscall6(SYS_WRITE, fd, buf as u64, len, 0, 0, 0) }
+}
+fn sys_read(fd: u64, buf: *mut u8, len: u64) -> i64 {
+    unsafe { syscall6(SYS_READ, fd, buf as u64, len, 0, 0, 0) }
+}
+fn sys_open(path: *const u8) -> i64 {
+    unsafe { syscall6(SYS_OPEN, path as u64, 0, 0, 0, 0, 0) }
+}
+fn sys_close(fd: u64) -> i64 {
+    unsafe { syscall6(SYS_CLOSE, fd, 0, 0, 0, 0, 0) }
+}
+fn sys_yield() -> i64 {
+    unsafe { syscall6(SYS_YIELD, 0, 0, 0, 0, 0, 0) }
+}
+fn sys_getpid() -> i64 {
+    unsafe { syscall6(SYS_GETPID, 0, 0, 0, 0, 0, 0) }
+}
+fn sys_mmap(addr: u64, len: u64, prot: u64, flags: u64) -> i64 {
+    unsafe { syscall6(SYS_MMAP, addr, len, prot, flags, u64::MAX, 0) }
+}
+fn sys_mprotect(addr: u64, len: u64, prot: u64) -> i64 {
+    unsafe { syscall6(SYS_MPROTECT, addr, len, prot, 0, 0, 0) }
+}
+fn sys_munmap(addr: u64, len: u64) -> i64 {
+    unsafe { syscall6(SYS_MUNMAP, addr, len, 0, 0, 0, 0) }
+}
+fn sys_spawn(
+    path: *const u8,
+    argv: *const *const u8,
+    envp: *const *const u8,
+    stdio: *const StdioHandles,
+    flags: u64,
+) -> i64 {
+    unsafe {
+        syscall6(
+            SYS_SPAWN,
+            path as u64,
+            argv as u64,
+            envp as u64,
+            stdio as u64,
+            flags,
+            0,
+        )
+    }
+}
+fn sys_wait(pid: u64, status: *mut u32) -> i64 {
+    unsafe { syscall6(SYS_WAIT, pid, status as u64, 0, 0, 0, 0) }
+}
+fn sys_kill(pid: u64, sig: u64) -> i64 {
+    unsafe { syscall6(SYS_KILL, pid, sig, 0, 0, 0, 0) }
+}
+fn sys_channel_create(pair: *mut ChannelPair) -> i64 {
+    unsafe { syscall6(SYS_CHANNEL_CREATE, pair as u64, 0, 0, 0, 0, 0) }
+}
+fn sys_channel_send(fd: u64, buf: *const u8, len: u64, flags: u64) -> i64 {
+    unsafe { syscall6(SYS_CHANNEL_SEND, fd, buf as u64, len, flags, 0, 0) }
+}
+fn sys_channel_recv(fd: u64, buf: *mut u8, len: u64, flags: u64) -> i64 {
+    unsafe { syscall6(SYS_CHANNEL_RECV, fd, buf as u64, len, flags, 0, 0) }
+}
+fn sys_display_info(info: *mut DisplayInfo) -> i64 {
+    unsafe { syscall6(SYS_DISPLAY_INFO, info as u64, 0, 0, 0, 0, 0) }
+}
+fn sys_display_map(flags: u64) -> i64 {
+    unsafe { syscall6(SYS_DISPLAY_MAP, flags, 0, 0, 0, 0, 0) }
+}
+fn sys_display_present(rects: *const DamageRect, count: u64, flags: u64) -> i64 {
+    unsafe { syscall6(SYS_DISPLAY_PRESENT, rects as u64, count, flags, 0, 0, 0) }
+}
+fn sys_input_read(events: *mut InputEvent, max: u64, flags: u64) -> i64 {
+    unsafe { syscall6(SYS_INPUT_READ, events as u64, max, flags, 0, 0, 0) }
+}
+fn sys_exit(code: i64) -> ! {
+    unsafe {
+        syscall6(SYS_EXIT, code as u64, 0, 0, 0, 0, 0);
+        loop {
+            asm!("ud2", options(noreturn));
+        }
+    }
+}
+
+fn out_str(s: &str) {
+    let _ = sys_write(1, s.as_ptr(), s.len() as u64);
+}
+
+fn out_i64(v: i64) {
+    let mut buf = [0u8; 24];
+    let mut i = buf.len();
+    let neg = v < 0;
+    let mut mag: u64 = if neg { (-(v + 1)) as u64 + 1 } else { v as u64 };
+    if mag == 0 {
+        i -= 1;
+        buf[i] = b'0';
+    }
+    while mag > 0 {
+        i -= 1;
+        buf[i] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+    }
+    if neg {
+        i -= 1;
+        buf[i] = b'-';
+    }
+    let _ = sys_write(1, buf[i..].as_ptr(), (buf.len() - i) as u64);
+}
+
+fn arg_bytes(argv: *const *const u8, idx: u64) -> Option<&'static [u8]> {
+    unsafe {
+        let p = *argv.add(idx as usize);
+        if p.is_null() {
+            return None;
+        }
+        let mut len = 0usize;
+        while *p.add(len) != 0 {
+            len += 1;
+        }
+        Some(core::slice::from_raw_parts(p, len))
+    }
+}
+
+struct Ctx {
+    pass: u32,
+    fail: u32,
+}
+
+impl Ctx {
+    fn new() -> Self {
+        Ctx { pass: 0, fail: 0 }
+    }
+
+    fn ok(&mut self, cond: bool, name: &str) {
+        if cond {
+            self.pass += 1;
+        } else {
+            self.fail += 1;
+            out_str("[smoke] FAIL ");
+            out_str(name);
+            out_str("\n");
+        }
+    }
+
+    fn eq(&mut self, got: i64, want: i64, name: &str) {
+        if got == want {
+            self.pass += 1;
+        } else {
+            self.fail += 1;
+            out_str("[smoke] FAIL ");
+            out_str(name);
+            out_str(" got=");
+            out_i64(got);
+            out_str(" want=");
+            out_i64(want);
+            out_str("\n");
+        }
+    }
+}
+
+// --- Paths and child-mode arguments ----------------------------------
+static PATH_SELF: &[u8] = b"/bin/zeybros-smoke\0";
+static PATH_HELLO: &[u8] = b"/home/admin/hello.exe\0";
+static PATH_MOTD: &[u8] = b"/etc/motd\0";
+static PATH_MISSING: &[u8] = b"/no/such/file\0";
+static PATH_DIR: &[u8] = b"/bin\0";
+
+static ARG_ECHO: &[u8] = b"--echo\0";
+static ARG_EXIT7: &[u8] = b"--exit7\0";
+static ARG_SLEEP: &[u8] = b"--sleep\0";
+static ARG_FAULT: &[u8] = b"--fault\0";
+
+fn child_echo() -> ! {
+    let mut buf = [0u8; 64];
+    loop {
+        let n = sys_read(0, buf.as_mut_ptr(), buf.len() as u64);
+        if n <= 0 {
+            sys_exit(if n == 0 { 0 } else { 1 });
+        }
+        let mut off = 0usize;
+        while off < n as usize {
+            let w = sys_write(1, buf[off..].as_ptr(), (n as usize - off) as u64);
+            if w <= 0 {
+                sys_exit(2);
+            }
+            off += w as usize;
+        }
+    }
+}
+
+fn child_sleep() -> ! {
+    loop {
+        let _ = sys_yield();
+    }
+}
+
+fn child_fault() -> ! {
+    // Ring-3 write to an unmapped, supervisor-only low address must raise
+    // #PF; the kernel terminates only this process with status 139.
+    unsafe {
+        core::ptr::write_volatile(0x10 as *mut u64, 0xDEAD_BEEF);
+    }
+    sys_exit(99);
+}
+
+fn run_suite() -> ! {
+    let mut ctx = Ctx::new();
+    out_str("[zeybros-smoke] start\n");
+
+    // --- identity / misc ---------------------------------------------
+    ctx.ok(sys_getpid() > 0, "getpid > 0");
+    ctx.eq(
+        unsafe { syscall6(0x7FFF_FFFF, 0, 0, 0, 0, 0, 0) },
+        -ENOSYS,
+        "unknown syscall -> -ENOSYS",
+    );
+
+    // --- write -------------------------------------------------------
+    let hello = b"hello";
+    ctx.eq(sys_write(1, hello.as_ptr(), 5), 5, "write serial 5 bytes");
+    ctx.eq(sys_write(1, hello.as_ptr(), 0), 0, "zero-length write -> 0");
+    ctx.eq(sys_write(2, hello.as_ptr(), 0), 0, "zero-length vga write -> 0");
+    ctx.eq(sys_write(999, hello.as_ptr(), 5), -EBADF, "write bad handle -> -EBADF");
+    ctx.eq(
+        sys_write(1, 0x10 as *const u8, 4),
+        -EFAULT,
+        "write bad pointer -> -EFAULT",
+    );
+    ctx.eq(
+        sys_read(0, 0x10 as *mut u8, 4),
+        -EFAULT,
+        "read stdin bad pointer -> -EFAULT",
+    );
+
+    // --- open / read / close -----------------------------------------
+    let fd = sys_open(PATH_MOTD.as_ptr());
+    ctx.ok(fd >= 3, "open /etc/motd returns handle");
+    let mut fbuf = [0u8; 256];
+    ctx.eq(sys_read(fd as u64, fbuf.as_mut_ptr(), 5), 5, "read 5 bytes");
+    let mut total = 5i64;
+    let mut guard = 0;
+    loop {
+        let n = sys_read(fd as u64, fbuf.as_mut_ptr(), fbuf.len() as u64);
+        if n <= 0 {
+            break;
+        }
+        total += n;
+        guard += 1;
+        if guard > 64 {
+            break;
+        }
+    }
+    ctx.ok(total > 5, "read to EOF totals full file");
+    ctx.eq(
+        sys_read(fd as u64, fbuf.as_mut_ptr(), 16),
+        0,
+        "read at EOF returns 0",
+    );
+    ctx.eq(sys_close(fd as u64), 0, "close file handle");
+    ctx.eq(sys_close(fd as u64), -EBADF, "double close -> -EBADF");
+    ctx.eq(sys_open(PATH_MISSING.as_ptr()), -ENOENT, "open missing -> -ENOENT");
+    ctx.eq(sys_open(PATH_DIR.as_ptr()), -EISDIR, "open directory -> -EISDIR");
+    ctx.eq(
+        sys_open(0x10 as *const u8),
+        -EFAULT,
+        "open bad pointer -> -EFAULT",
+    );
+    ctx.eq(
+        sys_read(999, fbuf.as_mut_ptr(), 1),
+        -EBADF,
+        "read bad handle -> -EBADF",
+    );
+    ctx.eq(
+        sys_read(1, fbuf.as_mut_ptr(), 1),
+        -EBADF,
+        "read serial handle -> -EBADF",
+    );
+
+    // --- mmap / mprotect / munmap ------------------------------------
+    let p = sys_mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS);
+    ctx.ok(p > 0 && (p as u64) % 4096 == 0, "mmap 2 pages RW");
+    if p > 0 {
+        let base = p as *mut u64;
+        unsafe {
+            core::ptr::write_volatile(base, 0x1122_3344_5566_7788);
+            core::ptr::write_volatile(base.add(512), 0xAABB_CCDD_EEFF_0011);
+        }
+        ctx.ok(
+            unsafe {
+                core::ptr::read_volatile(base) == 0x1122_3344_5566_7788
+                    && core::ptr::read_volatile(base.add(512)) == 0xAABB_CCDD_EEFF_0011
+            },
+            "mmap pages writable/readable",
+        );
+        ctx.eq(
+            sys_mprotect(p as u64, 4096, PROT_READ),
+            0,
+            "mprotect read-only",
+        );
+        ctx.eq(
+            sys_mprotect(p as u64, 4096, PROT_READ | PROT_WRITE),
+            0,
+            "mprotect read-write",
+        );
+        unsafe {
+            core::ptr::write_volatile(base, 0x55);
+        }
+        ctx.ok(unsafe { core::ptr::read_volatile(base) == 0x55 }, "write after mprotect");
+        ctx.eq(
+            sys_mprotect(p as u64, 0, PROT_READ),
+            -EINVAL,
+            "mprotect zero length -> -EINVAL",
+        );
+        ctx.eq(
+            sys_munmap(p as u64, 8192),
+            0,
+            "munmap 2 pages",
+        );
+    }
+    ctx.eq(
+        sys_mmap(0, 4096, PROT_READ, 0),
+        -EINVAL,
+        "mmap no shared/private -> -EINVAL",
+    );
+    ctx.eq(
+        sys_mmap(0, 4096, PROT_READ, MAP_PRIVATE),
+        -ENODEV,
+        "mmap non-anonymous -> -ENODEV",
+    );
+    ctx.eq(
+        sys_mmap(0, 256 * 1024 * 1024, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS),
+        -ENOMEM,
+        "mmap over limit -> -ENOMEM",
+    );
+    ctx.eq(
+        sys_munmap(0x1234, 4096),
+        -EINVAL,
+        "munmap unaligned -> -EINVAL",
+    );
+    let q = sys_mmap(
+        0x2_0000_0000,
+        4096,
+        PROT_READ | PROT_WRITE,
+        MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
+    );
+    ctx.eq(q, 0x2_0000_0000, "mmap MAP_FIXED at 8 GiB");
+    if q > 0 {
+        ctx.eq(
+            sys_mmap(
+                q as u64,
+                4096,
+                PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
+            ),
+            -EEXIST,
+            "mmap MAP_FIXED overlap -> -EEXIST",
+        );
+        unsafe {
+            core::ptr::write_volatile(q as *mut u64, 0xFEED);
+        }
+        ctx.ok(unsafe { core::ptr::read_volatile(q as *const u64) == 0xFEED }, "MAP_FIXED page usable");
+        ctx.eq(sys_munmap(q as u64, 4096), 0, "munmap MAP_FIXED page");
+    }
+    let np = sys_mmap(0, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS);
+    ctx.ok(np > 0, "mmap PROT_NONE");
+    if np > 0 {
+        ctx.eq(
+            sys_mprotect(np as u64, 4096, PROT_READ | PROT_WRITE),
+            0,
+            "mprotect PROT_NONE -> RW",
+        );
+        unsafe {
+            core::ptr::write_volatile(np as *mut u64, 0x99);
+        }
+        ctx.ok(unsafe { core::ptr::read_volatile(np as *const u64) == 0x99 }, "PROT_NONE page usable after mprotect");
+        ctx.eq(sys_munmap(np as u64, 4096), 0, "munmap PROT_NONE page");
+    }
+
+    // --- display / input ---------------------------------------------
+    let mut info = DisplayInfo::default();
+    let info_res = sys_display_info(&mut info);
+    if info_res == 0 {
+        ctx.ok(
+            info.width > 0
+                && info.height > 0
+                && info.stride == info.width
+                && info.format == DISPLAY_FORMAT_XRGB8888,
+            "display_info values",
+        );
+        let base = sys_display_map(0);
+        ctx.ok(base > 0 && (base as u64) % 4096 == 0, "display_map address");
+        ctx.eq(sys_display_map(0), base, "display_map idempotent");
+        ctx.eq(sys_display_map(1), -EINVAL, "display_map bad flags -> -EINVAL");
+        if base > 0 {
+            let pixels = base as *mut u32;
+            let stride = info.stride as usize;
+            let x0 = (info.width as usize).saturating_sub(4);
+            let y0 = (info.height as usize).saturating_sub(4);
+            let mut rb_ok = true;
+            for dy in 0..4usize {
+                for dx in 0..4usize {
+                    let idx = (y0 + dy) * stride + x0 + dx;
+                    let val = 0x0011_2233 + (dy * 4 + dx) as u32;
+                    unsafe {
+                        core::ptr::write_volatile(pixels.add(idx), val);
+                    }
+                }
+            }
+            for dy in 0..4usize {
+                for dx in 0..4usize {
+                    let idx = (y0 + dy) * stride + x0 + dx;
+                    let val = 0x0011_2233 + (dy * 4 + dx) as u32;
+                    if unsafe { core::ptr::read_volatile(pixels.add(idx)) } != val {
+                        rb_ok = false;
+                    }
+                }
+            }
+            ctx.ok(rb_ok, "display backbuffer write/read");
+            // A rect that hangs off the bottom-right edge: only its
+            // in-bounds 2x2 corner is copied to the framebuffer.
+            let rect = DamageRect {
+                x: info.width as i32 - 2,
+                y: info.height as i32 - 2,
+                width: 4,
+                height: 4,
+            };
+            ctx.eq(
+                sys_display_present(&rect, 1, 0),
+                0,
+                "display_present clipped rect",
+            );
+            let off = DamageRect {
+                x: info.width as i32 + 10,
+                y: info.height as i32 + 10,
+                width: 8,
+                height: 8,
+            };
+            ctx.eq(
+                sys_display_present(&off, 1, 0),
+                0,
+                "display_present offscreen rect",
+            );
+            ctx.eq(
+                sys_display_present(0x10 as *const DamageRect, 1, 0),
+                -EFAULT,
+                "display_present bad pointer -> -EFAULT",
+            );
+            ctx.eq(
+                sys_display_present(core::ptr::null(), 300, 0),
+                -EINVAL,
+                "display_present too many rects -> -EINVAL",
+            );
+            // Display range must be protected from mmap/mprotect/munmap.
+            ctx.eq(
+                sys_mmap(
+                    base as u64,
+                    4096,
+                    PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
+                ),
+                -EBUSY,
+                "mmap onto display range -> -EBUSY",
+            );
+            ctx.eq(
+                sys_mprotect(base as u64, 4096, PROT_READ),
+                -EBUSY,
+                "mprotect display range -> -EBUSY",
+            );
+            ctx.eq(
+                sys_munmap(base as u64, 4096),
+                -EBUSY,
+                "munmap display range -> -EBUSY",
+            );
+        }
+    } else {
+        ctx.eq(info_res, -ENODEV, "display_info without framebuffer -> -ENODEV");
+        out_str("[smoke] display unavailable, skipping display checks\n");
+    }
+    ctx.eq(sys_display_info(0x10 as *mut DisplayInfo), -EFAULT, "display_info bad pointer -> -EFAULT");
+
+    let mut events = [InputEvent::default(); 4];
+    let ev = sys_input_read(events.as_mut_ptr(), 4, CALL_NONBLOCK);
+    ctx.ok(ev == -EAGAIN || ev >= 0, "input_read nonblocking");
+    ctx.eq(
+        sys_input_read(events.as_mut_ptr(), 4, 0x80),
+        -EINVAL,
+        "input_read bad flags -> -EINVAL",
+    );
+    ctx.eq(
+        sys_input_read(events.as_mut_ptr(), 0, 0),
+        0,
+        "input_read zero max -> 0",
+    );
+    ctx.eq(
+        sys_input_read(0x10 as *mut InputEvent, 1, CALL_NONBLOCK),
+        -EFAULT,
+        "input_read bad pointer -> -EFAULT",
+    );
+
+    // --- channels, same process --------------------------------------
+    let mut pair = ChannelPair::default();
+    ctx.eq(sys_channel_create(&mut pair), 0, "channel_create");
+    ctx.ok(
+        pair.a >= 3 && pair.b >= 3 && pair.a != pair.b,
+        "channel handles distinct",
+    );
+    ctx.eq(
+        sys_channel_send(pair.a, b"ping".as_ptr(), 4, CALL_NONBLOCK),
+        4,
+        "channel_send a->b",
+    );
+    let mut cbuf = [0u8; 16];
+    ctx.eq(
+        sys_channel_recv(pair.b, cbuf.as_mut_ptr(), 16, CALL_NONBLOCK),
+        4,
+        "channel_recv b len",
+    );
+    ctx.ok(&cbuf[..4] == b"ping", "channel_recv b payload");
+    ctx.eq(
+        sys_channel_recv(pair.b, cbuf.as_mut_ptr(), 16, CALL_NONBLOCK),
+        -EAGAIN,
+        "channel_recv empty -> -EAGAIN",
+    );
+    ctx.eq(
+        sys_channel_send(pair.b, b"pong".as_ptr(), 4, CALL_NONBLOCK),
+        4,
+        "channel_send b->a",
+    );
+    ctx.eq(
+        sys_channel_recv(pair.a, cbuf.as_mut_ptr(), 16, CALL_NONBLOCK),
+        4,
+        "channel_recv a len",
+    );
+    ctx.ok(&cbuf[..4] == b"pong", "channel_recv a payload");
+    ctx.eq(sys_close(pair.a), 0, "close channel endpoint a");
+    ctx.eq(
+        sys_channel_recv(pair.b, cbuf.as_mut_ptr(), 16, CALL_NONBLOCK),
+        0,
+        "channel EOF after peer close",
+    );
+    ctx.eq(
+        sys_channel_send(pair.b, b"x".as_ptr(), 1, 0),
+        -EPIPE,
+        "channel send to closed peer -> -EPIPE",
+    );
+    ctx.eq(sys_close(pair.b), 0, "close channel endpoint b");
+    ctx.eq(
+        sys_channel_send(999, b"x".as_ptr(), 1, 0),
+        -EBADF,
+        "channel_send bad handle -> -EBADF",
+    );
+    ctx.eq(
+        sys_channel_recv(999, cbuf.as_mut_ptr(), 16, 0),
+        -EBADF,
+        "channel_recv bad handle -> -EBADF",
+    );
+    ctx.eq(
+        sys_channel_create(0x10 as *mut ChannelPair),
+        -EFAULT,
+        "channel_create bad pointer -> -EFAULT",
+    );
+
+    // --- spawn/wait/kill and cross-process channel stdio -------------
+    let mut pair = ChannelPair::default();
+    ctx.eq(sys_channel_create(&mut pair), 0, "echo channel_create");
+    ctx.eq(
+        sys_channel_send(pair.b, b"hello".as_ptr(), 5, CALL_NONBLOCK),
+        5,
+        "echo pre-queue",
+    );
+    let argv_echo: [*const u8; 3] = [PATH_SELF.as_ptr(), ARG_ECHO.as_ptr(), core::ptr::null()];
+    let envp_empty: [*const u8; 1] = [core::ptr::null()];
+    let stdio = StdioHandles {
+        stdin: pair.a,
+        stdout: pair.a,
+        stderr: pair.a,
+    };
+    let echo_pid = sys_spawn(
+        PATH_SELF.as_ptr(),
+        argv_echo.as_ptr(),
+        envp_empty.as_ptr(),
+        &stdio,
+        0,
+    );
+    ctx.ok(echo_pid > 0, "spawn --echo with channel stdio");
+    if echo_pid > 0 {
+        ctx.eq(sys_close(pair.a), 0, "parent closes its a endpoint");
+        let mut reply = [0u8; 16];
+        let n = sys_channel_recv(pair.b, reply.as_mut_ptr(), 16, 0);
+        ctx.eq(n, 5, "echo child reply length");
+        ctx.ok(&reply[..5] == b"hello", "echo child reply payload");
+        ctx.eq(sys_close(pair.b), 0, "parent closes b -> child sees EOF");
+        let mut status = 0xDEAD_u32;
+        ctx.eq(
+            sys_wait(echo_pid as u64, &mut status),
+            echo_pid,
+            "wait echo child",
+        );
+        ctx.eq(status as i64, 0, "echo child exit status 0");
+    } else {
+        let _ = sys_close(pair.a);
+        let _ = sys_close(pair.b);
+    }
+
+    // --- spawn --exit7, envp, argument passing -----------------------
+    let argv7: [*const u8; 3] = [PATH_SELF.as_ptr(), ARG_EXIT7.as_ptr(), core::ptr::null()];
+    let envp: [*const u8; 2] = [b"XDOS=1\0".as_ptr(), core::ptr::null()];
+    let mut status = 0xDEAD_u32;
+    let pid7 = sys_spawn(
+        PATH_SELF.as_ptr(),
+        argv7.as_ptr(),
+        envp.as_ptr(),
+        core::ptr::null(),
+        0,
+    );
+    ctx.ok(pid7 > 0, "spawn --exit7");
+    if pid7 > 0 {
+        ctx.eq(sys_wait(pid7 as u64, &mut status), pid7, "wait --exit7");
+        ctx.eq(status as i64, 7, "exit status 7");
+        ctx.eq(sys_wait(pid7 as u64, &mut status), -ECHILD, "re-wait reaped child -> -ECHILD");
+    }
+
+    // --- ring-3 PE32+ child through the same SYS_SPAWN path -----------
+    let mut hstatus = 0xDEAD_u32;
+    let hpid = sys_spawn(
+        PATH_HELLO.as_ptr(),
+        core::ptr::null(),
+        core::ptr::null(),
+        core::ptr::null(),
+        0,
+    );
+    ctx.ok(hpid > 0, "spawn /home/admin/hello.exe");
+    if hpid <= 0 {
+        out_str("[smoke] hello.exe spawn errno=");
+        out_i64(-hpid);
+        out_str("\n");
+    }
+    if hpid > 0 {
+        ctx.eq(
+            sys_wait(hpid as u64, &mut hstatus),
+            hpid,
+            "wait hello.exe",
+        );
+        ctx.eq(hstatus as i64, 0, "hello.exe exit status 0");
+    }
+
+    ctx.eq(
+        sys_spawn(PATH_MISSING.as_ptr(), core::ptr::null(), core::ptr::null(), core::ptr::null(), 0),
+        -ENOENT,
+        "spawn missing -> -ENOENT",
+    );
+    ctx.eq(
+        sys_spawn(PATH_DIR.as_ptr(), core::ptr::null(), core::ptr::null(), core::ptr::null(), 0),
+        -EISDIR,
+        "spawn directory -> -EISDIR",
+    );
+    ctx.eq(
+        sys_spawn(PATH_SELF.as_ptr(), core::ptr::null(), core::ptr::null(), core::ptr::null(), 1),
+        -EINVAL,
+        "spawn bad flags -> -EINVAL",
+    );
+    let bad_stdio = StdioHandles {
+        stdin: 999,
+        stdout: 999,
+        stderr: 999,
+    };
+    ctx.eq(
+        sys_spawn(PATH_SELF.as_ptr(), core::ptr::null(), core::ptr::null(), &bad_stdio, 0),
+        -EBADF,
+        "spawn bad stdio -> -EBADF",
+    );
+    ctx.eq(sys_wait(999_999, &mut status), -ECHILD, "wait unknown pid -> -ECHILD");
+
+    // --- kill a yielding child ---------------------------------------
+    let argv_sleep: [*const u8; 3] = [PATH_SELF.as_ptr(), ARG_SLEEP.as_ptr(), core::ptr::null()];
+    let spid = sys_spawn(
+        PATH_SELF.as_ptr(),
+        argv_sleep.as_ptr(),
+        core::ptr::null(),
+        core::ptr::null(),
+        0,
+    );
+    ctx.ok(spid > 0, "spawn --sleep");
+    if spid > 0 {
+        ctx.eq(sys_yield(), 0, "yield 1");
+        ctx.eq(sys_yield(), 0, "yield 2");
+        ctx.eq(sys_kill(spid as u64, SIGKILL), 0, "kill --sleep child");
+        ctx.eq(sys_wait(spid as u64, &mut status), spid, "wait killed child");
+        ctx.eq(
+            status as i64,
+            128 + SIGKILL as i64,
+            "killed child status 137",
+        );
+    }
+    ctx.eq(sys_kill(999_999, SIGKILL), -ESRCH, "kill unknown pid -> -ESRCH");
+    ctx.eq(sys_kill(spid.max(1) as u64, 1234), -EINVAL, "kill bad signal -> -EINVAL");
+
+    // --- ring-3 fault isolation --------------------------------------
+    let argv_fault: [*const u8; 3] = [PATH_SELF.as_ptr(), ARG_FAULT.as_ptr(), core::ptr::null()];
+    let fpid = sys_spawn(
+        PATH_SELF.as_ptr(),
+        argv_fault.as_ptr(),
+        core::ptr::null(),
+        core::ptr::null(),
+        0,
+    );
+    ctx.ok(fpid > 0, "spawn --fault");
+    if fpid > 0 {
+        let mut fstatus = 0u32;
+        ctx.eq(sys_wait(fpid as u64, &mut fstatus), fpid, "wait faulted child");
+        ctx.eq(fstatus as i64, 139, "faulted child status 139");
+    }
+
+    let total_checks = ctx.pass + ctx.fail;
+    out_str("[zeybros-smoke] ");
+    out_str(if ctx.fail == 0 { "PASS" } else { "FAIL" });
+    out_str(" checks=");
+    out_i64(total_checks as i64);
+    out_str(" passed=");
+    out_i64(ctx.pass as i64);
+    out_str(" failed=");
+    out_i64(ctx.fail as i64);
+    out_str("\n");
+    sys_exit(if ctx.fail == 0 { 0 } else { 1 });
+}
+
+#[no_mangle]
+pub extern "C" fn rust_main(argc: u64, argv: *const *const u8) -> ! {
+    if argc >= 2 {
+        if let Some(arg) = arg_bytes(argv, 1) {
+            if arg == b"--echo".as_slice() {
+                child_echo();
+            }
+            if arg == b"--exit7".as_slice() {
+                sys_exit(7);
+            }
+            if arg == b"--sleep".as_slice() {
+                child_sleep();
+            }
+            if arg == b"--fault".as_slice() {
+                child_fault();
+            }
+        }
+    }
+    run_suite()
+}
+
+#[panic_handler]
+fn panic(_info: &PanicInfo) -> ! {
+    out_str("[zeybros-smoke] panic\n");
+    sys_exit(101);
+}

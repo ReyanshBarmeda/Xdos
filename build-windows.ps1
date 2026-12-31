@@ -27,7 +27,10 @@ param(
     [string]$Zig = "",
     # Embed the regression .exe fixtures in the ramfs. Never use this for
     # a release ISO; it exists so the QEMU test matrix is reproducible.
-    [switch]$TestFixtures
+    [switch]$TestFixtures,
+    # Build the `minimal` kernel profile: no in-kernel desktop, apps or
+    # shell; boot only the kernel, initrd and ring-3 ABI self-test.
+    [switch]$Minimal
 )
 
 $ErrorActionPreference = "Stop"
@@ -77,9 +80,18 @@ function Invoke-KernelBuild {
     # .cargo/config.toml (custom target + build-std), so cargo runs there.
     # -Zjson-target-spec is required by current nightlies for .json targets.
     $cargoArgs = @("-Zjson-target-spec", "build", "--release", "-p", "xdos")
+    $features = @()
+    if ($Minimal) {
+        $cargoArgs += @("--no-default-features")
+        $features += "xdos/minimal"
+        Write-Host "[xdos] minimal profile (no in-kernel desktop, apps or shell)"
+    }
     if ($TestFixtures) {
-        $cargoArgs += @("--features", "xdos/test-fixtures")
+        $features += "xdos/test-fixtures"
         Write-Host "[xdos] embedding regression fixtures (test build)"
+    }
+    if ($features.Count -gt 0) {
+        $cargoArgs += @("--features", ($features -join ","))
     }
     Invoke-Native "cargo" $cargoArgs $Root
 
@@ -95,12 +107,33 @@ function Invoke-KernelBuild {
     Write-Host "[xdos] built build\xdos.bin"
 }
 
+function Invoke-SmokeBuild {
+    $env:Path = (Join-Path $env:USERPROFILE ".cargo\bin") + ";" + $env:Path
+    $env:RUSTUP_TOOLCHAIN = $Toolchain
+    $lld = Join-Path $env:USERPROFILE ".rustup\toolchains\$Toolchain\lib\rustlib\x86_64-pc-windows-gnu\bin\rust-lld.exe"
+    $linker = (Join-Path $Root "zeybros\smoke\linker.ld") -replace '\\', '/'
+    Invoke-Native "cargo" @(
+        "rustc", "-Zjson-target-spec", "--release", "-p", "zeybros-smoke",
+        "--bin", "zeybros-smoke", "--",
+        "-C", "linker=$lld", "-C", "link-arg=-T$linker"
+    ) $Root
+    $smoke = Join-Path $Root "target\x86_64-xdos\release\zeybros-smoke"
+    if (-not (Test-Path $smoke)) { throw "zeybros-smoke binary was not produced at $smoke" }
+    Invoke-Native "python" @(
+        (Join-Path $Root "tools\make-initrd.py"),
+        (Join-Path $Build "zeybros.initrd"),
+        "/bin/zeybros-smoke=$smoke"
+    )
+    Write-Host "[zeybros] built build\zeybros-smoke and build\zeybros.initrd"
+}
+
 function Invoke-IsoBuild {
     $script = @"
 set -e
 cd "$(ConvertTo-WslPath)"
 mkdir -p build/isofiles/boot/grub
 cp build/xdos.bin build/isofiles/boot/xdos.bin
+cp build/zeybros.initrd build/isofiles/boot/zeybros.initrd
 cp distro/grub.cfg build/isofiles/boot/grub/grub.cfg
 rm -rf build/isofiles/boot/grub/theme
 cp -r distro/theme build/isofiles/boot/grub/theme
@@ -125,9 +158,9 @@ rm -f build/serial.log
 # Run for 30 s, then print the serial log. Unaccelerated TCG in WSL can
 # take ~15 s just to get through the GRUB menu timeout and kernel init,
 # so shorter runs used to exit before the desktop came up.
-timeout 30 qemu-system-x86_64 -cdrom build/xdos.iso -m 256M -display none \
+timeout 35 qemu-system-x86_64 -cdrom build/xdos.iso -m 256M -display none \
     -serial file:build/serial.log -monitor none -no-reboot >/dev/null 2>&1 || true
-tr -d '\r' < build/serial.log | tail -25
+tr -d '\r' < build/serial.log | grep -v '^\[task [AB]\] tick' | tail -60
 "@
     & wsl.exe -d $WslDistro -- sh -c $script
 }
@@ -136,7 +169,10 @@ if ($Command -eq "clean") {
     Remove-Item -Recurse -Force (Join-Path $Root "build"), (Join-Path $Root "target") -ErrorAction SilentlyContinue
     return
 }
-if ($Command -in @("all", "build", "iso")) { Invoke-KernelBuild }
+if ($Command -in @("all", "build", "iso")) {
+    Invoke-KernelBuild
+    Invoke-SmokeBuild
+}
 if ($Command -in @("all", "iso")) { Invoke-IsoBuild }
 if ($Command -in @("all", "run")) {
     if (-not (Test-Path (Join-Path $Build "xdos.iso"))) { Invoke-IsoBuild }

@@ -19,17 +19,49 @@ pub struct FramebufferInfo {
 
 const TAG_END: u32 = 0;
 const TAG_CMDLINE: u32 = 1;
+const TAG_MODULE: u32 = 3;
 const TAG_FRAMEBUFFER: u32 = 8;
 
+/// Maximum number of Multiboot2 boot modules (initrd images) we track.
+pub const MAX_MODULES: usize = 4;
+
+/// One boot module loaded by GRUB (`module2`). `start`/`end` are physical
+/// addresses of the module payload; the direct map reaches them.
 #[derive(Clone, Copy, Debug, Default)]
+pub struct BootModule {
+    pub start: u64,
+    pub end: u64,
+    pub cmdline: Option<&'static str>,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct BootInfo {
     pub framebuffer: Option<FramebufferInfo>,
     pub cmdline: Option<&'static str>,
+    pub modules: [BootModule; MAX_MODULES],
+    pub module_count: usize,
+}
+
+impl Default for BootInfo {
+    fn default() -> Self {
+        BootInfo {
+            framebuffer: None,
+            cmdline: None,
+            modules: [BootModule::default(); MAX_MODULES],
+            module_count: 0,
+        }
+    }
 }
 
 static mut STORED: BootInfo = BootInfo {
     framebuffer: None,
     cmdline: None,
+    modules: [BootModule {
+        start: 0,
+        end: 0,
+        cmdline: None,
+    }; MAX_MODULES],
+    module_count: 0,
 };
 
 /// Parse tags once during early boot.
@@ -59,6 +91,22 @@ pub unsafe fn init(info_addr: u64) -> BootInfo {
                 let s_ptr = (tag_addr + 8) as *const u8;
                 if let Some(s) = cstr_to_str(s_ptr) {
                     info.cmdline = Some(s);
+                }
+            }
+            TAG_MODULE => {
+                // u32 type, u32 size, u32 mod_start, u32 mod_end, char cmdline[]
+                if tag_size >= 16 {
+                    let start = *((tag_addr + 8) as *const u32) as u64;
+                    let end = *((tag_addr + 12) as *const u32) as u64;
+                    let cmdline = cstr_to_str((tag_addr + 16) as *const u8);
+                    if start < end && info.module_count < MAX_MODULES {
+                        info.modules[info.module_count] = BootModule {
+                            start,
+                            end,
+                            cmdline,
+                        };
+                        info.module_count += 1;
+                    }
                 }
             }
             TAG_FRAMEBUFFER => {

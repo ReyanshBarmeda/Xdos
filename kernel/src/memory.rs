@@ -19,6 +19,8 @@
 
 use crate::cpu::{flush_tlb, read_cr3};
 use crate::sync::Mutex;
+use alloc::collections::BTreeMap;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 pub const PAGE_SIZE: u64 = 4096;
 
@@ -265,6 +267,57 @@ pub(crate) fn allocate_zeroed_frame() -> Option<u64> {
     Some(frame)
 }
 
+/// Allocate a zeroed 4 KiB frame for a kernel object outside any address
+/// space (the display backbuffer uses this). The caller owns the frame
+/// and must eventually return it to `FRAME_ALLOCATOR` or hand it to the
+/// share table.
+pub fn allocate_frame() -> Option<u64> {
+    allocate_zeroed_frame()
+}
+
+/// Reference counts for frames mapped into more than one place: the
+/// display backbuffer shared into processes and `MAP_SHARED` anonymous
+/// pages. Frames that are not in this table are private to exactly one
+/// address space (`AddressSpace::owned_frames`).
+///
+/// A frame enters the table with `share_frame` once per live owner: the
+/// kernel backbuffer holds one reference of its own, and every mapped
+/// process holds one. `release_frame` drops a reference and returns the
+/// frame to the allocator when the count reaches zero.
+struct SharedFrames {
+    refs: BTreeMap<u64, u32>,
+}
+
+static SHARED_FRAMES: Mutex<SharedFrames> = Mutex::new(SharedFrames {
+    refs: BTreeMap::new(),
+});
+
+/// Add one reference to the shared-frame table for `phys`.
+pub fn share_frame(phys: u64) {
+    let phys = phys & ADDR_MASK;
+    let mut shared = SHARED_FRAMES.lock();
+    *shared.refs.entry(phys).or_insert(0) += 1;
+}
+
+/// Drop one reference to `phys`. When the last reference goes away the
+/// frame is returned to the frame allocator. Frames that were never
+/// shared (not in the table) are ignored so a private frame can never be
+/// double-freed through this path.
+pub fn release_frame(phys: u64) {
+    let phys = phys & ADDR_MASK;
+    let mut shared = SHARED_FRAMES.lock();
+    let Some(count) = shared.refs.get_mut(&phys) else {
+        return;
+    };
+    if *count > 1 {
+        *count -= 1;
+        return;
+    }
+    shared.refs.remove(&phys);
+    drop(shared);
+    FRAME_ALLOCATOR.lock().free(phys);
+}
+
 // ---------------------------------------------------------------------
 // Page tables
 // ---------------------------------------------------------------------
@@ -291,6 +344,41 @@ pub unsafe fn active_level4_table() -> &'static mut PageTable {
     PageTable::from_phys(read_cr3() & ADDR_MASK)
 }
 
+/// Physical address of the kernel's root L4 table, captured at the start
+/// of `memory::init` while the boot page tables are still active. New
+/// process address spaces clone their kernel entries from this table
+/// rather than from whatever CR3 happens to be loaded (which, during a
+/// `SYS_SPAWN` from ring 3, is the parent process's private table).
+static KERNEL_ROOT_L4: AtomicU64 = AtomicU64::new(0);
+
+pub fn kernel_root_l4() -> u64 {
+    let saved = KERNEL_ROOT_L4.load(Ordering::Relaxed);
+    if saved != 0 {
+        saved
+    } else {
+        read_cr3() & ADDR_MASK
+    }
+}
+
+/// Ensure the kernel root L4 has a (shared) L3 table for `virt`'s 512 GiB
+/// slot. Called at boot for the task-stack region so stacks mapped later
+/// (including ones allocated while a user process's CR3 is active) live
+/// in the shared kernel table every address space points at.
+pub fn ensure_kernel_l4_entry(virt: u64) -> Result<(), MapError> {
+    let l4_index = ((virt >> 39) & 0x1FF) as usize;
+    unsafe {
+        let l4 = active_level4_table();
+        if l4.entries[l4_index] & PAGE_PRESENT == 0 {
+            let frame = allocate_zeroed_frame().ok_or(MapError::OutOfFrames)?;
+            // Intermediate entries carry U/S so leaf mappings under them
+            // can be user-accessible when the leaf PTE says so; the leaf
+            // entries for kernel stacks stay supervisor-only.
+            l4.entries[l4_index] = frame | PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub enum MapError {
     OutOfFrames,
@@ -298,6 +386,11 @@ pub enum MapError {
     /// simple mapper will not split.
     ParentIsHugePage,
     AlreadyMapped,
+    /// The page is not currently mapped in the target address space.
+    NotMapped,
+    /// The address is invalid for a user mapping (misaligned, out of the
+    /// user half, or reserved).
+    InvalidAddress,
     /// The address falls in a range backed by a shared kernel page table
     /// (or the non-canonical/high half), so a user mapper must not alter it.
     KernelReserved,
@@ -510,6 +603,10 @@ pub unsafe fn init(multiboot_info_addr: u64) {
     let kernel_start = &__kernel_start as *const u8 as u64;
     let kernel_end = &__kernel_end as *const u8 as u64;
 
+    // Remember the boot page tables before anything switches CR3; new
+    // address spaces clone their kernel entries from this root.
+    KERNEL_ROOT_L4.store(read_cr3() & ADDR_MASK, Ordering::Relaxed);
+
     let mut alloc = FRAME_ALLOCATOR.lock();
     alloc.reset();
 
@@ -537,6 +634,17 @@ pub unsafe fn init(multiboot_info_addr: u64) {
     if multiboot_info_addr != 0 {
         let total_size = *(multiboot_info_addr as *const u32) as u64;
         alloc.mark_range_used(multiboot_info_addr, multiboot_info_addr + total_size);
+    }
+
+    // Boot modules (e.g. the Zeybros initrd loaded via `module2`). The
+    // VFS mounts them after the heap is up, so their physical pages must
+    // stay out of the frame allocator.
+    let boot = crate::boot_info::get();
+    for i in 0..boot.module_count {
+        let m = boot.modules[i];
+        if m.start < m.end {
+            alloc.mark_range_used(m.start, m.end);
+        }
     }
 }
 

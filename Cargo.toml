@@ -11,6 +11,7 @@ resolver = "2"
 members = [
     "kernel",
     "zeybros/abi",
+    "zeybros/smoke",
 ]
 
 [profile.dev]
@@ -22,3 +23,9 @@ opt-level = 2
 # Keep debug info in the release build; it costs nothing at runtime and
 # makes `make debug` with gdb actually usable.
 debug = true
+
+# The ring-3 smoke binary is packed into the boot initrd and copied into
+# the 16 MiB ramfs, so keep it tiny: no debug info, no symbol table.
+[profile.release.package.zeybros-smoke]
+debug = false
+strip = true

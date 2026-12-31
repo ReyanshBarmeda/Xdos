@@ -240,12 +240,16 @@ extern "x86-interrupt" fn timer_interrupt_handler(_frame: InterruptStackFrame) {
     // Sending EOI late would silently stop the timer from ticking at
     // all for every task after the first switch.
     pic::notify_end_of_interrupt(TIMER_VECTOR);
+    // Mouse packets are polled (no IRQ handler), so wake blocked input
+    // readers periodically; syscalls also poll keyboard state directly.
+    crate::scheduler::wake_blocked_on(crate::task::WaitReason::Input);
     crate::scheduler::on_timer_tick();
 }
 
 extern "x86-interrupt" fn keyboard_interrupt_handler(_frame: InterruptStackFrame) {
     crate::keyboard::on_key_interrupt();
     pic::notify_end_of_interrupt(KEYBOARD_VECTOR);
+    crate::scheduler::wake_blocked_on(crate::task::WaitReason::Input);
 }
 
 /// Trigger a breakpoint exception. Handy for checking the IDT works at

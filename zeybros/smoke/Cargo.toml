@@ -1,0 +1,14 @@
+[package]
+name = "zeybros-smoke"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Ring-3 self-test for the Stage 1 native ABI. Packed into the initrd by
+# tools/make-initrd.py and run by the kernel at boot.
+[[bin]]
+name = "zeybros-smoke"
+path = "src/main.rs"
+
+[dependencies]
+zeybros-abi = { path = "../abi" }
