@@ -922,6 +922,9 @@ pub fn run() -> ! {
         }
 
         while let Some(ev) = keyboard::pop_event() {
+            if ev.released {
+                continue;
+            }
             if d.menu_open && ev.key == Key::Escape {
                 d.menu_open = false;
                 d.dirty = true;

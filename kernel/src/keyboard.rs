@@ -47,13 +47,15 @@ pub enum Key {
     F12,
 }
 
-/// A key together with the modifier state at the time it was pressed.
+/// A key together with the modifier state at the time it changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyEvent {
     pub key: Key,
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
+    /// True when the key was released rather than pressed.
+    pub released: bool,
 }
 
 impl KeyEvent {
@@ -63,6 +65,7 @@ impl KeyEvent {
             ctrl: false,
             alt: false,
             shift: false,
+            released: false,
         }
     }
 }
@@ -109,6 +112,9 @@ struct KeyboardState {
     down: [bool; 128],
     /// Currently held extended scancodes.
     ext_down: [bool; 128],
+    /// Character produced when a normal key was pressed, so the matching
+    /// release reports the same key even if Shift or Caps Lock changed.
+    pressed_char: [u8; 128],
     buffer: [KeyEvent; BUFFER_CAPACITY],
     head: usize,
     tail: usize,
@@ -122,6 +128,7 @@ impl KeyboardState {
             skip_bytes: 0,
             down: [false; 128],
             ext_down: [false; 128],
+            pressed_char: [0; 128],
             buffer: [KeyEvent::plain(Key::Char(0)); BUFFER_CAPACITY],
             head: 0,
             tail: 0,
@@ -140,17 +147,18 @@ impl KeyboardState {
         self.down[SCANCODE_LEFT_ALT as usize] || self.ext_down[SCANCODE_LEFT_ALT as usize]
     }
 
-    fn event(&self, key: Key) -> KeyEvent {
+    fn event(&self, key: Key, released: bool) -> KeyEvent {
         KeyEvent {
             key,
             ctrl: self.ctrl(),
             alt: self.alt(),
             shift: self.shift(),
+            released,
         }
     }
 
-    fn push(&mut self, key: Key) {
-        let event = self.event(key);
+    fn push(&mut self, key: Key, released: bool) {
+        let event = self.event(key, released);
         let next = (self.head + 1) % BUFFER_CAPACITY;
         // Drop the event if the buffer is full rather than overwriting
         // unread input.
@@ -227,102 +235,25 @@ pub fn on_key_interrupt() {
         return;
     }
 
+    if let Some(key) = named_key(code, extended) {
+        kb.push(key, released);
+        return;
+    }
     if extended {
-        if released {
-            return;
-        }
-        match code {
-            0x47 => kb.push(Key::Home),
-            0x48 => kb.push(Key::Up),
-            0x49 => kb.push(Key::PageUp),
-            0x4B => kb.push(Key::Left),
-            0x4D => kb.push(Key::Right),
-            0x4F => kb.push(Key::End),
-            0x50 => kb.push(Key::Down),
-            0x51 => kb.push(Key::PageDown),
-            0x52 => kb.push(Key::Insert),
-            0x53 => kb.push(Key::Delete),
-            0x1C => kb.push(Key::Enter), // keypad enter
-            0x35 => kb.push(Key::Char(b'/')), // keypad slash
-            _ => {}
-        }
         return;
     }
-
-    if released {
-        return;
-    }
-
-    match code {
-        0x01 => {
-            kb.push(Key::Escape);
-            return;
-        }
-        0x0E => {
-            kb.push(Key::Backspace);
-            return;
-        }
-        0x0F => {
-            kb.push(Key::Tab);
-            return;
-        }
-        0x1C => {
-            kb.push(Key::Enter);
-            return;
-        }
-        0x3B => {
-            kb.push(Key::F1);
-            return;
-        }
-        0x3C => {
-            kb.push(Key::F2);
-            return;
-        }
-        0x3D => {
-            kb.push(Key::F3);
-            return;
-        }
-        0x3E => {
-            kb.push(Key::F4);
-            return;
-        }
-        0x3F => {
-            kb.push(Key::F5);
-            return;
-        }
-        0x40 => {
-            kb.push(Key::F6);
-            return;
-        }
-        0x41 => {
-            kb.push(Key::F7);
-            return;
-        }
-        0x42 => {
-            kb.push(Key::F8);
-            return;
-        }
-        0x43 => {
-            kb.push(Key::F9);
-            return;
-        }
-        0x44 => {
-            kb.push(Key::F10);
-            return;
-        }
-        0x57 => {
-            kb.push(Key::F11);
-            return;
-        }
-        0x58 => {
-            kb.push(Key::F12);
-            return;
-        }
-        _ => {}
-    }
-
     let index = code as usize;
     if index >= SCANCODE_MAP.len() {
+        return;
+    }
+    if released {
+        // Reuse the character chosen when the key went down so the release
+        // pairs with the press even if Shift or Caps Lock changed since.
+        let ch = kb.pressed_char[index];
+        if ch != 0 {
+            kb.pressed_char[index] = 0;
+            kb.push(Key::Char(ch), true);
+        }
         return;
     }
 
@@ -343,26 +274,74 @@ pub fn on_key_interrupt() {
     }
 
     if ch != 0 && (0x20..0x7f).contains(&ch) {
-        kb.push(Key::Char(ch));
+        kb.pressed_char[index] = ch;
+        kb.push(Key::Char(ch), false);
     }
 }
 
-/// Read one buffered key event with its modifier state, if any.
+/// Map scancodes for non-character keys whose meaning does not depend on
+/// Shift or Caps Lock. Shared by presses and releases.
+fn named_key(code: u8, extended: bool) -> Option<Key> {
+    if extended {
+        return match code {
+            0x47 => Some(Key::Home),
+            0x48 => Some(Key::Up),
+            0x49 => Some(Key::PageUp),
+            0x4B => Some(Key::Left),
+            0x4D => Some(Key::Right),
+            0x4F => Some(Key::End),
+            0x50 => Some(Key::Down),
+            0x51 => Some(Key::PageDown),
+            0x52 => Some(Key::Insert),
+            0x53 => Some(Key::Delete),
+            0x1C => Some(Key::Enter), // keypad enter
+            0x35 => Some(Key::Char(b'/')), // keypad slash
+            _ => None,
+        };
+    }
+    match code {
+        0x01 => Some(Key::Escape),
+        0x0E => Some(Key::Backspace),
+        0x0F => Some(Key::Tab),
+        0x1C => Some(Key::Enter),
+        0x3B => Some(Key::F1),
+        0x3C => Some(Key::F2),
+        0x3D => Some(Key::F3),
+        0x3E => Some(Key::F4),
+        0x3F => Some(Key::F5),
+        0x40 => Some(Key::F6),
+        0x41 => Some(Key::F7),
+        0x42 => Some(Key::F8),
+        0x43 => Some(Key::F9),
+        0x44 => Some(Key::F10),
+        0x57 => Some(Key::F11),
+        0x58 => Some(Key::F12),
+        _ => None,
+    }
+}
+
+/// Read one buffered key event with its modifier state and press/release
+/// flag, if any.
 pub fn pop_event() -> Option<KeyEvent> {
     without_interrupts(|| KEYBOARD.lock().pop())
 }
 
-/// Read one buffered key event, if any (modifiers discarded).
+/// Read one buffered key press, if any (modifiers and releases discarded).
 pub fn pop_key() -> Option<Key> {
-    pop_event().map(|ev| ev.key)
+    loop {
+        let ev = pop_event()?;
+        if !ev.released {
+            return Some(ev.key);
+        }
+    }
 }
 
-/// Read one buffered character, if any. Navigation and modified keys are
-/// skipped. Returns `None` when no character key is waiting.
+/// Read one buffered character, if any. Navigation, modified and released
+/// keys are skipped. Returns `None` when no character key is waiting.
 pub fn pop_char() -> Option<u8> {
     loop {
         let ev = pop_event()?;
-        if ev.ctrl || ev.alt {
+        if ev.released || ev.ctrl || ev.alt {
             continue;
         }
         match ev.key {
