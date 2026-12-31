@@ -105,6 +105,7 @@ pub extern "C" fn syscall_dispatch(
         SYS_DISPLAY_PRESENT => sys_display_present(a1, a2, a3),
         SYS_INPUT_READ => sys_input_read(a1, a2, a3),
         SYS_CLOCK => sys_clock(a1),
+        SYS_SLEEP => sys_sleep(a1),
         SYS_WIN_GETSTDHANDLE => sys_win_getstdhandle(a1),
         SYS_WIN_WRITEFILE => sys_win_writefile(a1, a2, a3, a4, a5),
         SYS_WIN_EXITPROCESS => sys_exit(a1),
@@ -1137,6 +1138,17 @@ fn sys_clock(info_ptr: u64) -> i64 {
     };
     unsafe {
         core::ptr::write_unaligned(info_ptr as *mut ClockInfo, info);
+    }
+    0
+}
+
+/// `SYS_SLEEP`: block until the monotonic clock reaches `now + ms`. The
+/// timer interrupt wakes timer waiters on every tick, so the loop checks
+/// the deadline at 100 Hz without spinning.
+fn sys_sleep(ms: u64) -> i64 {
+    let deadline = crate::pit::uptime_ms().saturating_add(ms);
+    while crate::pit::uptime_ms() < deadline {
+        scheduler::block_current(WaitReason::Timer);
     }
     0
 }

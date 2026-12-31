@@ -243,6 +243,7 @@ extern "x86-interrupt" fn timer_interrupt_handler(_frame: InterruptStackFrame) {
     // Mouse packets are polled (no IRQ handler), so wake blocked input
     // readers periodically; syscalls also poll keyboard state directly.
     crate::scheduler::wake_blocked_on(crate::task::WaitReason::Input);
+    crate::scheduler::wake_blocked_on(crate::task::WaitReason::Timer);
     crate::scheduler::on_timer_tick();
 }
 

@@ -49,6 +49,8 @@ pub enum WaitReason {
     Channel,
     /// Waiting for keyboard/mouse events.
     Input,
+    /// Waiting for a sleep deadline (`SYS_SLEEP`).
+    Timer,
 }
 
 /// An x87+SSE save area in the layout used by `FXSAVE64`/`FXRSTOR64`.
