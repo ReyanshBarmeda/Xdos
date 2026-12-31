@@ -85,6 +85,7 @@ pub extern "C" fn syscall_dispatch(
         SYS_MKDIR => sys_mkdir(a1),
         SYS_UNLINK => sys_unlink(a1),
         SYS_RMDIR => sys_rmdir(a1),
+        SYS_RENAME => sys_rename(a1, a2),
         SYS_CLOSE => sys_close(a1),
         SYS_MMAP => sys_mmap(a1, a2, a3, a4, a5, a6),
         SYS_MPROTECT => sys_mprotect(a1, a2, a3),
@@ -492,6 +493,24 @@ fn sys_rmdir(path_ptr: u64) -> i64 {
     };
     let path = vfs::normalize_path(&raw);
     match vfs::remove_dir(&path, false) {
+        Ok(()) => 0,
+        Err(e) => crate::process::map_vfs_errno(e),
+    }
+}
+
+/// `SYS_RENAME`: move or rename a file or directory without overwriting.
+fn sys_rename(from_ptr: u64, to_ptr: u64) -> i64 {
+    let from_raw = match copy_user_string(from_ptr, MAX_NATIVE_PATH) {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
+    let to_raw = match copy_user_string(to_ptr, MAX_NATIVE_PATH) {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
+    let from = vfs::normalize_path(&from_raw);
+    let to = vfs::normalize_path(&to_raw);
+    match vfs::rename(&from, &to) {
         Ok(()) => 0,
         Err(e) => crate::process::map_vfs_errno(e),
     }
