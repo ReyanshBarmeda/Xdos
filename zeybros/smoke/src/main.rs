@@ -60,6 +60,9 @@ fn sys_read(fd: u64, buf: *mut u8, len: u64) -> i64 {
 fn sys_open(path: *const u8) -> i64 {
     unsafe { syscall6(SYS_OPEN, path as u64, 0, 0, 0, 0, 0) }
 }
+fn sys_open_flags(path: *const u8, flags: u64) -> i64 {
+    unsafe { syscall6(SYS_OPEN_FLAGS, path as u64, flags, 0, 0, 0, 0) }
+}
 fn sys_close(fd: u64) -> i64 {
     unsafe { syscall6(SYS_CLOSE, fd, 0, 0, 0, 0, 0) }
 }
@@ -329,6 +332,128 @@ fn run_suite() -> ! {
         -EBADF,
         "read serial handle -> -EBADF",
     );
+
+    // --- open flags: create, write, truncate and append --------------
+    let tmp_a = b"/tmp/zbio.txt\0";
+    let tmp_b = b"/tmp/zbio-append.txt\0";
+    ctx.eq(
+        sys_open_flags(PATH_MISSING.as_ptr(), O_RDONLY),
+        -ENOENT,
+        "open_flags missing without O_CREAT -> -ENOENT",
+    );
+    ctx.eq(
+        sys_open_flags(PATH_DIR.as_ptr(), O_RDONLY | O_CREAT),
+        -EISDIR,
+        "open_flags directory -> -EISDIR",
+    );
+    ctx.eq(
+        sys_open_flags(tmp_a.as_ptr(), O_RDONLY | O_TRUNC),
+        -EINVAL,
+        "open_flags O_TRUNC without write -> -EINVAL",
+    );
+    ctx.eq(
+        sys_open_flags(tmp_a.as_ptr(), 0x8000),
+        -EINVAL,
+        "open_flags unknown bit -> -EINVAL",
+    );
+    ctx.eq(
+        sys_open_flags(tmp_a.as_ptr(), O_ACCMODE),
+        -EINVAL,
+        "open_flags invalid access mode -> -EINVAL",
+    );
+
+    let wfd = sys_open_flags(tmp_a.as_ptr(), O_WRONLY | O_CREAT | O_TRUNC);
+    ctx.ok(wfd >= 3, "open_flags create /tmp/zbio.txt");
+    ctx.eq(
+        sys_write(wfd as u64, b"hello".as_ptr(), 5),
+        5,
+        "write file handle",
+    );
+    ctx.eq(
+        sys_write(wfd as u64, b" world".as_ptr(), 6),
+        6,
+        "sequential write extends file",
+    );
+    ctx.eq(
+        sys_write(wfd as u64, 0x10 as *const u8, 4),
+        -EFAULT,
+        "write file bad pointer -> -EFAULT",
+    );
+    ctx.eq(sys_close(wfd as u64), 0, "close writable file handle");
+
+    let rfd = sys_open(tmp_a.as_ptr());
+    ctx.ok(rfd >= 3, "reopen created file");
+    let mut fbuf2 = [0u8; 32];
+    ctx.eq(
+        sys_read(rfd as u64, fbuf2.as_mut_ptr(), 32),
+        11,
+        "read back 11 bytes",
+    );
+    ctx.ok(&fbuf2[..11] == b"hello world", "read back file content");
+    ctx.eq(
+        sys_write(rfd as u64, b"x".as_ptr(), 1),
+        -EACCES,
+        "write read-only file handle -> -EACCES",
+    );
+    ctx.eq(sys_close(rfd as u64), 0, "close read-only handle");
+
+    let wfd = sys_open_flags(tmp_a.as_ptr(), O_WRONLY);
+    ctx.ok(wfd >= 3, "open existing file for overwrite");
+    ctx.eq(
+        sys_read(wfd as u64, fbuf2.as_mut_ptr(), 1),
+        -EBADF,
+        "read write-only handle -> -EBADF",
+    );
+    ctx.eq(
+        sys_write(wfd as u64, b"HELLO".as_ptr(), 5),
+        5,
+        "overwrite file prefix in place",
+    );
+    ctx.eq(sys_close(wfd as u64), 0, "close overwrite handle");
+
+    let tfd = sys_open_flags(tmp_a.as_ptr(), O_RDWR | O_TRUNC);
+    ctx.ok(tfd >= 3, "open O_RDWR | O_TRUNC");
+    ctx.eq(
+        sys_write(tfd as u64, b"abc".as_ptr(), 3),
+        3,
+        "write after truncate",
+    );
+    ctx.eq(sys_close(tfd as u64), 0, "close truncate handle");
+    let rfd = sys_open(tmp_a.as_ptr());
+    let mut fbuf3 = [0u8; 32];
+    ctx.eq(
+        sys_read(rfd as u64, fbuf3.as_mut_ptr(), 32),
+        3,
+        "truncated file is 3 bytes",
+    );
+    ctx.ok(&fbuf3[..3] == b"abc", "truncated file content");
+    let _ = sys_close(rfd as u64);
+
+    let afd = sys_open_flags(tmp_b.as_ptr(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND);
+    ctx.ok(afd >= 3, "open append handle");
+    ctx.eq(
+        sys_write(afd as u64, b"one".as_ptr(), 3),
+        3,
+        "append write one",
+    );
+    let afd2 = sys_open_flags(tmp_b.as_ptr(), O_WRONLY | O_APPEND);
+    ctx.ok(afd2 >= 3, "second append handle");
+    ctx.eq(
+        sys_write(afd2 as u64, b"two".as_ptr(), 3),
+        3,
+        "append write two",
+    );
+    ctx.eq(sys_close(afd as u64), 0, "close first append handle");
+    ctx.eq(sys_close(afd2 as u64), 0, "close second append handle");
+    let rfd = sys_open(tmp_b.as_ptr());
+    let mut fbuf4 = [0u8; 32];
+    ctx.eq(
+        sys_read(rfd as u64, fbuf4.as_mut_ptr(), 32),
+        6,
+        "appended file is 6 bytes",
+    );
+    ctx.ok(&fbuf4[..6] == b"onetwo", "O_APPEND writes both go to end");
+    let _ = sys_close(rfd as u64);
 
     // --- mmap / mprotect / munmap ------------------------------------
     let p = sys_mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS);
