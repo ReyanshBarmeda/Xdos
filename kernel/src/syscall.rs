@@ -289,7 +289,19 @@ fn sys_write(fd: u64, buf_ptr: u64, len: u64) -> i64 {
             let data = unsafe { slice::from_raw_parts(buf_ptr as *const u8, n) }.to_vec();
             channel_send_ep(ep, &data, false)
         }
-        HandleKind::Stdin | HandleKind::File | HandleKind::Other => -EBADF,
+        HandleKind::File => {
+            let n = (len as usize).min(MAX_IO_CHUNK);
+            if !user_ok(buf_ptr, n as u64) {
+                return -EFAULT;
+            }
+            let data = unsafe { slice::from_raw_parts(buf_ptr as *const u8, n) };
+            match scheduler::with_current_process(|p| p.write_file_handle(fd, data)) {
+                Some(Ok(written)) => written as i64,
+                Some(Err(e)) => e,
+                None => -EBADF,
+            }
+        }
+        HandleKind::Stdin | HandleKind::Other => -EBADF,
     }
 }
 
