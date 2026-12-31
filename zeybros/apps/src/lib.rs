@@ -137,8 +137,12 @@ pub trait App {
         false
     }
 
-    /// Key event including Ctrl/Alt/Shift. Defaults to `on_key`.
+    /// Key event including Ctrl/Alt/Shift and press/release state. Apps
+    /// that only care about presses can keep using `on_key`.
     fn on_key_event(&mut self, ev: KeyEvent) -> bool {
+        if ev.released {
+            return false;
+        }
         self.on_key(ev.key)
     }
 
