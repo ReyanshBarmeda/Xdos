@@ -82,6 +82,7 @@ pub extern "C" fn syscall_dispatch(
         SYS_OPEN_FLAGS => sys_open_flags(a1, a2),
         SYS_STAT => sys_stat(a1, a2),
         SYS_READDIR => sys_readdir(a1, a2, a3, a4),
+        SYS_MKDIR => sys_mkdir(a1),
         SYS_CLOSE => sys_close(a1),
         SYS_MMAP => sys_mmap(a1, a2, a3, a4, a5, a6),
         SYS_MPROTECT => sys_mprotect(a1, a2, a3),
@@ -453,6 +454,19 @@ fn sys_readdir(path_ptr: u64, index: u64, buf_ptr: u64, buf_len: u64) -> i64 {
     }
     write_user_bytes(buf_ptr, name);
     name.len() as i64
+}
+
+/// `SYS_MKDIR`: create one directory level under an existing parent.
+fn sys_mkdir(path_ptr: u64) -> i64 {
+    let raw = match copy_user_string(path_ptr, MAX_NATIVE_PATH) {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
+    let path = vfs::normalize_path(&raw);
+    match vfs::mkdir(&path) {
+        Ok(()) => 0,
+        Err(e) => crate::process::map_vfs_errno(e),
+    }
 }
 
 fn sys_close(fd: u64) -> i64 {
