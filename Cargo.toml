@@ -1,8 +1,8 @@
 # Xdos / Zeybros workspace.
 #
 # `kernel/` is the Xdos kernel — the only kernel in this repository.
-# `zeybros/` is the userland OS built on top of it: first the shared ABI
-# crate, then (in later milestones) the runtime, desktop shell and apps.
+# `zeybros/` is the userland OS built on top of it: the shared ABI crate,
+# the ring-3 runtime, the desktop shell and apps.
 # The split is enforced by this layout and the build, so the two trees can
 # become separate repositories once the ABI is stable.
 
@@ -11,6 +11,7 @@ resolver = "2"
 members = [
     "kernel",
     "zeybros/abi",
+    "zeybros/runtime",
     "zeybros/smoke",
 ]
 
