@@ -48,6 +48,21 @@ pub const SYS_DISPLAY_PRESENT: u64 = 0x202;
 pub const SYS_INPUT_READ: u64 = 0x203;
 /// `clock(info_ptr) -> 0`: monotonic uptime and wall-clock time.
 pub const SYS_CLOCK: u64 = 0x204;
+/// `open_flags(path_ptr, flags) -> fd`: open or create a file.
+pub const SYS_OPEN_FLAGS: u64 = 0x205;
+
+// --- File open flags (SYS_OPEN_FLAGS) --------------------------------
+/// Access mode mask; the low two bits select read/write access.
+pub const O_ACCMODE: u64 = 0x3;
+pub const O_RDONLY: u64 = 0;
+pub const O_WRONLY: u64 = 1;
+pub const O_RDWR: u64 = 2;
+/// Create the file if it does not exist.
+pub const O_CREAT: u64 = 0x40;
+/// Truncate the file to zero bytes before opening (requires write access).
+pub const O_TRUNC: u64 = 0x200;
+/// Writes always append to the current end of the file.
+pub const O_APPEND: u64 = 0x400;
 
 // Win64 API thunk syscalls used by the PE loader's stub page.
 pub const SYS_WIN_GETSTDHANDLE: u64 = 0x100;
