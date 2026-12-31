@@ -3,11 +3,123 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use zeybros_abi::syscall::*;
+use zeybros_abi::types::{StatInfo, FILE_KIND_DIR};
 
-/// One directory entry name returned by `list_dir`.
+/// Default home directory for the interactive user.
+pub const HOME: &str = "/home/admin";
+
+/// File attribute bits reported by `SYS_STAT` (same bits as FAT).
+pub const ATTR_READONLY: u32 = 0x01;
+pub const ATTR_HIDDEN: u32 = 0x02;
+pub const ATTR_SYSTEM: u32 = 0x04;
+pub const ATTR_ARCHIVE: u32 = 0x20;
+
+/// A wall-clock or file-modification timestamp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct DateTime {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+}
+
+impl DateTime {
+    /// `MM/DD/YYYY`
+    pub fn date_mdy(&self) -> String {
+        alloc::format!("{:02}/{:02}/{}", self.month, self.day, self.year)
+    }
+
+    /// `HH:MM AM/PM` (en-US short time, as used by file listings).
+    pub fn time_ampm(&self) -> String {
+        let (h12, suffix) = if self.hour == 0 {
+            (12, "AM")
+        } else if self.hour < 12 {
+            (self.hour, "AM")
+        } else if self.hour == 12 {
+            (12, "PM")
+        } else {
+            (self.hour - 12, "PM")
+        };
+        alloc::format!("{:02}:{:02} {}", h12, self.minute, suffix)
+    }
+
+    /// `HH:MM:SS` in 24-hour form.
+    pub fn time_hms(&self) -> String {
+        alloc::format!("{:02}:{:02}:{:02}", self.hour, self.minute, self.second)
+    }
+}
+
+impl core::fmt::Display for DateTime {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "{:02}/{:02}/{:04} {:02}:{:02}:{:02}",
+            self.month, self.day, self.year, self.hour, self.minute, self.second
+        )
+    }
+}
+
+/// One directory entry returned by `list_dir`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirEntry {
     pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified: DateTime,
+    pub attrs: u32,
+}
+
+/// Compact attribute letters (`R`, `H`, `S`, `A`), or `-` when none are set.
+pub fn attrs_string(attrs: u32) -> String {
+    let mut s = String::new();
+    if attrs & ATTR_READONLY != 0 {
+        s.push('R');
+    }
+    if attrs & ATTR_HIDDEN != 0 {
+        s.push('H');
+    }
+    if attrs & ATTR_SYSTEM != 0 {
+        s.push('S');
+    }
+    if attrs & ATTR_ARCHIVE != 0 {
+        s.push('A');
+    }
+    if s.is_empty() {
+        s.push('-');
+    }
+    s
+}
+
+/// `~` shorthand for paths under `HOME`.
+pub fn contract_home(path: &str) -> String {
+    if path == HOME {
+        return String::from("~");
+    }
+    if let Some(rest) = path.strip_prefix(HOME) {
+        if rest.starts_with('/') {
+            return alloc::format!("~{}", rest);
+        }
+    }
+    String::from(path)
+}
+
+fn entry_from_stat(name: String, st: &StatInfo) -> DirEntry {
+    DirEntry {
+        name,
+        is_dir: st.kind == FILE_KIND_DIR,
+        size: st.size,
+        modified: DateTime {
+            year: st.year,
+            month: st.month,
+            day: st.day,
+            hour: st.hour,
+            minute: st.minute,
+            second: st.second,
+        },
+        attrs: st.attrs,
+    }
 }
 
 /// Read a whole file into memory.
@@ -96,7 +208,18 @@ pub fn list_dir(path: &str) -> Result<Vec<DirEntry>, i64> {
             break;
         }
         let name = String::from_utf8_lossy(&buf[..n as usize]).into_owned();
-        out.push(DirEntry { name });
+        let full = join(path, &name);
+        let entry = match crate::sys::stat(&full) {
+            Ok(st) => entry_from_stat(name, &st),
+            Err(_) => DirEntry {
+                name,
+                is_dir: false,
+                size: 0,
+                modified: DateTime::default(),
+                attrs: 0,
+            },
+        };
+        out.push(entry);
         index += 1;
     }
     Ok(out)
@@ -168,6 +291,19 @@ pub fn parent(path: &str) -> &str {
     match path.rfind('/') {
         Some(0) | None => "/",
         Some(i) => &path[..i],
+    }
+}
+
+/// Parent directory, or `None` when `path` is already the root.
+pub fn parent_of(path: &str) -> Option<String> {
+    if path == "/" {
+        return None;
+    }
+    let idx = path.rfind('/')?;
+    if idx == 0 {
+        Some(String::from("/"))
+    } else {
+        Some(String::from(&path[..idx]))
     }
 }
 
