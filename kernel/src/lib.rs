@@ -115,6 +115,7 @@ pub extern "C" fn kernel_main(multiboot_info_addr: u64) -> ! {
         "                       ##   ##  ######    #####    ##### \n",
     ));
     serial_println!("[xdos] serial up, entering init");
+    serial_println!("[xdos] Xdos {} - {}", build::VERSION, build::stamp());
 
     cpu::init_boot();
 

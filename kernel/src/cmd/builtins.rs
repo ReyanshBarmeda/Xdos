@@ -62,7 +62,11 @@ pub fn dispatch(
             0
         }
         "ver" => {
-            io.out_line(&format!("Xdos [Version {}]", VERSION));
+            io.out_line(&format!(
+                "Xdos [Version {}] {}",
+                VERSION,
+                crate::build::stamp()
+            ));
             0
         }
         "echo" => cmd_echo(session, io, args, display),
@@ -147,7 +151,7 @@ pub fn dispatch(
             0
         }
         "version" => {
-            io.out_line(&format!("Xdos {}", VERSION));
+            io.out_line(&format!("Xdos {} {}", VERSION, crate::build::stamp()));
             0
         }
         _ => return None,
