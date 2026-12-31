@@ -8,6 +8,11 @@ RUST_LIB    := target/$(TARGET)/release/libxdos.a
 BOOT_DIR    := kernel/boot
 DISTRO_DIR  := distro
 
+# Embedded by kernel/src/build.rs. Source snapshots without git keep the
+# fallback values.
+BUILD_COUNT := $(shell git rev-list --count HEAD 2>/dev/null || echo 0)
+BUILD_HASH  := $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
+
 .PHONY: all kernel iso run run-serial debug clean rustlib smoke
 
 all: iso
@@ -32,7 +37,8 @@ $(BUILD)/usermode_entry.o: $(BOOT_DIR)/usermode_entry.S | $(BUILD)
 
 # Defer staleness checking to cargo rather than listing sources here.
 rustlib:
-	cargo -Zjson-target-spec build --release -p xdos
+	XDOS_BUILD_COUNT=$(BUILD_COUNT) XDOS_BUILD_HASH=$(BUILD_HASH) \
+		cargo -Zjson-target-spec build --release -p xdos
 
 kernel: $(BUILD)/boot.o $(BUILD)/long_mode_start.o $(BUILD)/context_switch.o $(BUILD)/syscall_entry.o $(BUILD)/usermode_entry.o rustlib
 	ld -n -z noexecstack -T $(BOOT_DIR)/linker.ld -o $(KERNEL) \
@@ -40,7 +46,8 @@ kernel: $(BUILD)/boot.o $(BUILD)/long_mode_start.o $(BUILD)/context_switch.o $(B
 		$(BUILD)/syscall_entry.o $(BUILD)/usermode_entry.o $(RUST_LIB)
 
 smoke:
-	cargo rustc -Zjson-target-spec --release -p zeybros-smoke --bin zeybros-smoke -- \
+	XDOS_BUILD_COUNT=$(BUILD_COUNT) XDOS_BUILD_HASH=$(BUILD_HASH) \
+		cargo rustc -Zjson-target-spec --release -p zeybros-smoke --bin zeybros-smoke -- \
 		-C link-arg=-Tzeybros/smoke/linker.ld
 	cp target/$(TARGET)/release/zeybros-smoke $(SMOKE)
 

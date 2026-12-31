@@ -48,6 +48,20 @@ function Find-Zig {
     throw "zig.exe not found. Run 'pip install ziglang' or pass -Zig <path>."
 }
 
+function Set-BuildEnv {
+    # Real git commit count and short hash, embedded by kernel/src/build.rs.
+    # A source snapshot without .git keeps the fallback values.
+    $count = "0"
+    $hash = "unknown"
+    $c = & git -C $Root rev-list --count HEAD 2>$null
+    if ($LASTEXITCODE -eq 0 -and $c) { $count = "$c".Trim() }
+    $h = & git -C $Root rev-parse --short=7 HEAD 2>$null
+    if ($LASTEXITCODE -eq 0 -and $h) { $hash = "$h".Trim() }
+    $env:XDOS_BUILD_COUNT = $count
+    $env:XDOS_BUILD_HASH = $hash
+    Write-Host "[build] commit $hash, count $count"
+}
+
 function Invoke-Native {
     param([string]$Exe, [string[]]$Arguments, [string]$WorkDir = "")
     $pushed = $false
@@ -63,6 +77,7 @@ function Invoke-Native {
 function Invoke-KernelBuild {
     $env:Path = (Join-Path $env:USERPROFILE ".cargo\bin") + ";" + $env:Path
     $env:RUSTUP_TOOLCHAIN = $Toolchain
+    Set-BuildEnv
     New-Item -ItemType Directory -Force $Build | Out-Null
 
     # Boot assembly. Zig's Clang integrated assembler produces ELF objects
@@ -110,6 +125,7 @@ function Invoke-KernelBuild {
 function Invoke-SmokeBuild {
     $env:Path = (Join-Path $env:USERPROFILE ".cargo\bin") + ";" + $env:Path
     $env:RUSTUP_TOOLCHAIN = $Toolchain
+    Set-BuildEnv
     $lld = Join-Path $env:USERPROFILE ".rustup\toolchains\$Toolchain\lib\rustlib\x86_64-pc-windows-gnu\bin\rust-lld.exe"
     $linker = (Join-Path $Root "zeybros\smoke\linker.ld") -replace '\\', '/'
     Invoke-Native "cargo" @(

@@ -18,6 +18,7 @@ pub mod allocator;
 #[cfg(feature = "compat")]
 pub mod apps;
 pub mod boot_info;
+pub mod build;
 pub mod channel;
 #[cfg(feature = "compat")]
 pub mod cmd;
