@@ -13,6 +13,7 @@ members = [
     "zeybros/abi",
     "zeybros/runtime",
     "zeybros/gfx",
+    "zeybros/apps",
     "zeybros/smoke",
 ]
 

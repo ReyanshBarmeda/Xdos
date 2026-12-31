@@ -14,6 +14,14 @@ name = "zeybros-abi"
 version = "0.1.0"
 
 [[package]]
+name = "zeybros-apps"
+version = "0.1.0"
+dependencies = [
+ "zeybros-gfx",
+ "zeybros-runtime",
+]
+
+[[package]]
 name = "zeybros-gfx"
 version = "0.1.0"
 

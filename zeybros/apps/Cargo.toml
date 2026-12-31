@@ -1,0 +1,12 @@
+[package]
+name = "zeybros-apps"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+zeybros-gfx = { path = "../gfx" }
+zeybros-runtime = { path = "../runtime" }
