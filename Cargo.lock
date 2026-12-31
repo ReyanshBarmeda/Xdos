@@ -14,6 +14,13 @@ name = "zeybros-abi"
 version = "0.1.0"
 
 [[package]]
+name = "zeybros-runtime"
+version = "0.1.0"
+dependencies = [
+ "zeybros-abi",
+]
+
+[[package]]
 name = "zeybros-smoke"
 version = "0.1.0"
 dependencies = [
