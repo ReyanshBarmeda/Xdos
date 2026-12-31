@@ -52,6 +52,9 @@ pub const SYS_CLOCK: u64 = 0x204;
 pub const SYS_OPEN_FLAGS: u64 = 0x205;
 /// `stat(path_ptr, info_ptr) -> 0`: file metadata and modification time.
 pub const SYS_STAT: u64 = 0x206;
+/// `readdir(path_ptr, index, buf_ptr, buf_len) -> name length`, 0 at the
+/// end of the directory, or `-ERANGE` when the buffer is too small.
+pub const SYS_READDIR: u64 = 0x207;
 
 // --- File open flags (SYS_OPEN_FLAGS) --------------------------------
 /// Access mode mask; the low two bits select read/write access.
