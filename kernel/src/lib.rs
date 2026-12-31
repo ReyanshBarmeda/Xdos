@@ -172,6 +172,11 @@ pub extern "C" fn kernel_main(multiboot_info_addr: u64) -> ! {
     mouse::init();
     framebuffer::init_from_boot();
     display::init();
+    if let Some(info) = display::info() {
+        // Start the pointer at the middle of the screen instead of the
+        // top-left corner.
+        mouse::set_position((info.width / 2) as i32, (info.height / 2) as i32);
+    }
     #[cfg(feature = "compat")]
     gui::init();
     net::init();
