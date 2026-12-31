@@ -54,6 +54,37 @@ pub struct ClockInfo {
     pub reserved: u8,
 }
 
+/// Regular file (`StatInfo::kind`).
+pub const FILE_KIND_FILE: u32 = 1;
+/// Directory (`StatInfo::kind`).
+pub const FILE_KIND_DIR: u32 = 2;
+
+/// `SYS_STAT` result: metadata and last-modified time of a path.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct StatInfo {
+    /// File size in bytes (0 for directories).
+    pub size: u64,
+    /// Filesystem attribute bits.
+    pub attrs: u32,
+    /// One of `FILE_KIND_*`.
+    pub kind: u32,
+    /// Last-modified year.
+    pub year: u16,
+    /// Last-modified month, 1..=12.
+    pub month: u8,
+    /// Last-modified day of month, 1..=31.
+    pub day: u8,
+    /// Last-modified hour, 0..=23.
+    pub hour: u8,
+    /// Last-modified minute, 0..=59.
+    pub minute: u8,
+    /// Last-modified second, 0..=59.
+    pub second: u8,
+    /// Reserved for future expansion; always 0.
+    pub reserved: u8,
+}
+
 // --- Input events ----------------------------------------------------
 pub const INPUT_KEY: u16 = 1;
 pub const INPUT_POINTER_MOVE: u16 = 2;

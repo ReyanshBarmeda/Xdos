@@ -50,6 +50,8 @@ pub const SYS_INPUT_READ: u64 = 0x203;
 pub const SYS_CLOCK: u64 = 0x204;
 /// `open_flags(path_ptr, flags) -> fd`: open or create a file.
 pub const SYS_OPEN_FLAGS: u64 = 0x205;
+/// `stat(path_ptr, info_ptr) -> 0`: file metadata and modification time.
+pub const SYS_STAT: u64 = 0x206;
 
 // --- File open flags (SYS_OPEN_FLAGS) --------------------------------
 /// Access mode mask; the low two bits select read/write access.
