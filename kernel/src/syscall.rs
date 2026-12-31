@@ -13,7 +13,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::slice;
 use core::mem::size_of;
-use zeybros_abi::types::{ChannelPair, DamageRect, DisplayInfo, InputEvent, StdioHandles};
+use zeybros_abi::types::{
+    ChannelPair, ClockInfo, DamageRect, DisplayInfo, InputEvent, StdioHandles,
+};
 
 pub use zeybros_abi::syscall::*;
 
@@ -94,6 +96,7 @@ pub extern "C" fn syscall_dispatch(
         SYS_DISPLAY_MAP => sys_display_map(a1),
         SYS_DISPLAY_PRESENT => sys_display_present(a1, a2, a3),
         SYS_INPUT_READ => sys_input_read(a1, a2, a3),
+        SYS_CLOCK => sys_clock(a1),
         SYS_WIN_GETSTDHANDLE => sys_win_getstdhandle(a1),
         SYS_WIN_WRITEFILE => sys_win_writefile(a1, a2, a3, a4, a5),
         SYS_WIN_EXITPROCESS => sys_exit(a1),
@@ -957,6 +960,29 @@ fn sys_input_read(events_ptr: u64, max_events: u64, flags: u64) -> i64 {
         }
         scheduler::block_current(WaitReason::Input);
     }
+}
+
+/// `SYS_CLOCK`: one snapshot of monotonic uptime and wall-clock time, so
+/// userland panels and timers do not need separate syscalls or RTC access.
+fn sys_clock(info_ptr: u64) -> i64 {
+    if !user_ok(info_ptr, size_of::<ClockInfo>() as u64) {
+        return -EFAULT;
+    }
+    let wall = crate::rtc::now();
+    let info = ClockInfo {
+        uptime_ms: crate::pit::uptime_ms(),
+        year: wall.year,
+        month: wall.month,
+        day: wall.day,
+        hour: wall.hour,
+        minute: wall.minute,
+        second: wall.second,
+        reserved: 0,
+    };
+    unsafe {
+        core::ptr::write_unaligned(info_ptr as *mut ClockInfo, info);
+    }
+    0
 }
 
 /// `GetStdHandle(nStdHandle)`: map the three Windows pseudo-handles
