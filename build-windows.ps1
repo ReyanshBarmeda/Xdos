@@ -122,25 +122,29 @@ function Invoke-KernelBuild {
     Write-Host "[xdos] built build\xdos.bin"
 }
 
-function Invoke-SmokeBuild {
+function Invoke-UserlandBuild {
     $env:Path = (Join-Path $env:USERPROFILE ".cargo\bin") + ";" + $env:Path
     $env:RUSTUP_TOOLCHAIN = $Toolchain
     Set-BuildEnv
     $lld = Join-Path $env:USERPROFILE ".rustup\toolchains\$Toolchain\lib\rustlib\x86_64-pc-windows-gnu\bin\rust-lld.exe"
-    $linker = (Join-Path $Root "zeybros\smoke\linker.ld") -replace '\\', '/'
-    Invoke-Native "cargo" @(
-        "rustc", "-Zjson-target-spec", "--release", "-p", "zeybros-smoke",
-        "--bin", "zeybros-smoke", "--",
-        "-C", "linker=$lld", "-C", "link-arg=-T$linker"
-    ) $Root
-    $smoke = Join-Path $Root "target\x86_64-xdos\release\zeybros-smoke"
-    if (-not (Test-Path $smoke)) { throw "zeybros-smoke binary was not produced at $smoke" }
-    Invoke-Native "python" @(
-        (Join-Path $Root "tools\make-initrd.py"),
-        (Join-Path $Build "zeybros.initrd"),
-        "/bin/zeybros-smoke=$smoke"
+    $programs = @(
+        @{ Pkg = "zeybros-smoke"; Linker = "zeybros\smoke\linker.ld" },
+        @{ Pkg = "zeybros-desktop"; Linker = "zeybros\desktop\linker.ld" }
     )
-    Write-Host "[zeybros] built build\zeybros-smoke and build\zeybros.initrd"
+    $initrdArgs = @((Join-Path $Build "zeybros.initrd"))
+    foreach ($prog in $programs) {
+        $linker = (Join-Path $Root $prog.Linker) -replace '\\', '/'
+        Invoke-Native "cargo" @(
+            "rustc", "-Zjson-target-spec", "--release", "-p", $prog.Pkg,
+            "--bin", $prog.Pkg, "--",
+            "-C", "linker=$lld", "-C", "link-arg=-T$linker"
+        ) $Root
+        $bin = Join-Path $Root "target\x86_64-xdos\release\$($prog.Pkg)"
+        if (-not (Test-Path $bin)) { throw "$($prog.Pkg) binary was not produced at $bin" }
+        $initrdArgs += "/bin/$($prog.Pkg)=$bin"
+    }
+    Invoke-Native "python" (@((Join-Path $Root "tools\make-initrd.py")) + $initrdArgs)
+    Write-Host "[zeybros] built ring-3 userland (smoke, desktop) and build\zeybros.initrd"
 }
 
 function Invoke-IsoBuild {
@@ -187,7 +191,7 @@ if ($Command -eq "clean") {
 }
 if ($Command -in @("all", "build", "iso")) {
     Invoke-KernelBuild
-    Invoke-SmokeBuild
+    Invoke-UserlandBuild
 }
 if ($Command -in @("all", "iso")) { Invoke-IsoBuild }
 if ($Command -in @("all", "run")) {

@@ -33,3 +33,8 @@ debug = true
 [profile.release.package.zeybros-smoke]
 debug = false
 strip = true
+
+# The ring-3 desktop is packed into the boot initrd as well.
+[profile.release.package.zeybros-desktop]
+debug = false
+strip = true
