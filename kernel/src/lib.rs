@@ -194,20 +194,13 @@ pub extern "C" fn kernel_main(multiboot_info_addr: u64) -> ! {
     // actually switching between them, not just running one to
     // completion.
     spawn_zeybros_smoke();
+    spawn_zeybros_desktop();
 
-    // `compat` (default) boots the temporary in-kernel desktop or text
-    // shell. `minimal` leaves the screen to a ring-3 Zeybros compositor:
-    // only the kernel, the ABI self-test and the scheduler run.
+    // `compat` (default) keeps the temporary in-kernel text-mode fallback
+    // and demo counter tasks while the ring-3 desktop takes over graphics.
     #[cfg(feature = "compat")]
     {
-        // Boot a graphical desktop when GRUB handed us a drawable linear
-        // framebuffer; fall back to the line-oriented text shell otherwise
-        // (plain VGA text mode or an exotic pixel format).
-        if framebuffer::usable() {
-            gui::boot_splash();
-            scheduler::spawn("desktop", gui::desktop_task, 0)
-                .expect("failed to spawn desktop task");
-        } else {
+        if !has_zeybros_desktop() && !framebuffer::usable() {
             scheduler::spawn("shell", shell_task, 0).expect("failed to spawn shell task");
         }
         scheduler::spawn("counter-A", counter_task, b'A' as u64)
@@ -230,18 +223,42 @@ pub extern "C" fn kernel_main(multiboot_info_addr: u64) -> ! {
 /// `/bin/zeybros-smoke`. It runs as an ordinary user process (pid
 /// allocated by the process table) and exits when finished.
 fn spawn_zeybros_smoke() {
-    let path = "/bin/zeybros-smoke";
-    if vfs::stat(path).is_none() {
-        return;
-    }
+    spawn_initrd_program("zeybros-smoke", "/bin/zeybros-smoke");
+}
+
+/// Spawn an ELF program from the boot initrd as an ordinary ring-3 process.
+fn spawn_initrd_program(name: &'static str, path: &str) -> bool {
     let Some(image) = vfs::read_file(path) else {
-        return;
+        return false;
     };
     let argv = [alloc::string::String::from(path)];
-    match crate::process::Process::spawn_native("zeybros-smoke", &image, &argv, &[], 0, None) {
-        Ok(pid) => println!("[ ok ] zeybros-smoke spawned as pid {}", pid),
-        Err(e) => println!("[warn] zeybros-smoke spawn failed: {}", e),
+    match crate::process::Process::spawn_native(name, &image, &argv, &[], 0, None) {
+        Ok(pid) => {
+            println!("[ ok ] {} spawned as pid {}", name, pid);
+            true
+        }
+        Err(e) => {
+            println!("[warn] {} spawn failed: {}", name, e);
+            false
+        }
     }
+}
+
+fn has_zeybros_desktop() -> bool {
+    vfs::stat("/bin/zeybros-desktop").is_some()
+}
+
+/// Launch the ring-3 Zeybros Desktop when the boot initrd provides it.
+/// The desktop owns the screen from here on, so the kernel stops mirroring
+/// its text console into the framebuffer before the scheduler starts.
+fn spawn_zeybros_desktop() {
+    if !has_zeybros_desktop() {
+        return;
+    }
+    if framebuffer::usable() {
+        framebuffer::set_console_mirror(false);
+    }
+    spawn_initrd_program("zeybros-desktop", "/bin/zeybros-desktop");
 }
 
 /// Fallback text-mode shell, used when no usable linear framebuffer was
