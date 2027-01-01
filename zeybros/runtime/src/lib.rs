@@ -16,6 +16,7 @@ pub mod fs;
 pub mod heap;
 pub mod input;
 pub mod io;
+pub mod process;
 pub mod sys;
 pub mod time;
 

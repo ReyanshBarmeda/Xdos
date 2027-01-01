@@ -125,17 +125,17 @@ impl Command {
         }
     }
 
-    /// Run to completion and return the exit status.
+    /// Run to completion and return the exit status. Output is drained so
+    /// a chatty child cannot stall on a full pipe.
     pub fn status(self) -> Result<i32, i64> {
-        let child = self.spawn()?;
-        child.wait()
+        Ok(self.output()?.status)
     }
 
     /// Run to completion and capture stdout and stderr. Streams are
     /// drained concurrently (non-blocking polls while both ends are open),
     /// so neither pipe can fill up and stall the child.
     pub fn output(self) -> Result<Output, i64> {
-        let mut child = self.spawn()?;
+        let child = self.spawn()?;
         child.wait_with_output()
     }
 }
@@ -247,6 +247,9 @@ impl Child {
     /// Drain stdout and stderr until both reach end of stream, then reap
     /// the child.
     pub fn wait_with_output(mut self) -> Result<Output, i64> {
+        // No input is supplied, so close the child's stdin before waiting:
+        // programs that read stdin then see end of input instead of hanging.
+        self.close_stdin();
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut buf = [0u8; 4096];
