@@ -1535,7 +1535,7 @@ fn sys_win_getconsolebufferinfo(handle: u64, info_ptr: u64) -> i64 {
 }
 
 /// `SetConsoleTextAttribute(hConsoleOutput, wAttributes)`: remember the
-/// attribute and, on a live Terminal, emit the matching ANSI SGR sequence.
+/// attribute for `GetConsoleScreenBufferInfo`.
 fn sys_win_setconsoletextattribute(handle: u64, attr: u64) -> i64 {
     if handle != 1 && handle != 2 {
         win_set_error(ERR_INVALID_HANDLE);
@@ -1550,7 +1550,6 @@ fn sys_win_setconsoletextattribute(handle: u64, attr: u64) -> i64 {
     if !ok {
         return 0;
     }
-    crate::win32::write_attr_sgr(attr);
     1
 }
 
