@@ -19,6 +19,7 @@ version = "0.1.0"
 dependencies = [
  "zeybros-gfx",
  "zeybros-runtime",
+ "zeybros-shell",
 ]
 
 [[package]]
@@ -40,6 +41,14 @@ name = "zeybros-runtime"
 version = "0.1.0"
 dependencies = [
  "zeybros-abi",
+]
+
+[[package]]
+name = "zeybros-shell"
+version = "0.1.0"
+dependencies = [
+ "zeybros-abi",
+ "zeybros-runtime",
 ]
 
 [[package]]
