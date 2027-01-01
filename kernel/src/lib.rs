@@ -8,31 +8,17 @@
 
 extern crate alloc;
 
-#[cfg(all(feature = "compat", feature = "minimal"))]
-compile_error!("features `compat` and `minimal` are mutually exclusive");
-#[cfg(not(any(feature = "compat", feature = "minimal")))]
-compile_error!("enable exactly one profile feature: `compat` (default) or `minimal`");
-
 pub mod address_space;
 pub mod allocator;
-#[cfg(feature = "compat")]
-pub mod apps;
 pub mod boot_info;
 pub mod build;
 pub mod channel;
-#[cfg(feature = "compat")]
-pub mod cmd;
-#[cfg(feature = "compat")]
-pub mod console;
 pub mod cpu;
 pub mod display;
 pub mod driver;
 pub mod elf;
-pub mod font;
 pub mod framebuffer;
 pub mod gdt;
-#[cfg(feature = "compat")]
-pub mod gui;
 pub mod handle;
 pub mod input;
 pub mod interrupts;
@@ -50,8 +36,6 @@ pub mod rtc;
 pub mod scheduler;
 pub mod security;
 pub mod serial;
-#[cfg(feature = "compat")]
-pub mod shell;
 pub mod sync;
 pub mod syscall;
 pub mod task;
@@ -177,8 +161,6 @@ pub extern "C" fn kernel_main(multiboot_info_addr: u64) -> ! {
         // top-left corner.
         mouse::set_position((info.width / 2) as i32, (info.height / 2) as i32);
     }
-    #[cfg(feature = "compat")]
-    gui::init();
     net::init();
 
     // Interrupts stay masked until every handler is in place.
@@ -187,29 +169,11 @@ pub extern "C" fn kernel_main(multiboot_info_addr: u64) -> ! {
 
     self_test();
 
-    // Everything from here on runs as scheduled tasks, not as
-    // kernel_main's own code — scheduler::start() never returns to this
-    // stack. The counter tasks exist only to make multitasking visible:
-    // their interleaved serial output is the proof the scheduler is
-    // actually switching between them, not just running one to
-    // completion.
+    // Everything from here on runs as scheduled ring-3 processes, not as
+    // kernel_main's own code: scheduler::start() never returns to this
+    // stack. The kernel itself runs no desktop, shell or applications.
     spawn_zeybros_smoke();
     spawn_zeybros_desktop();
-
-    // `compat` (default) keeps the temporary in-kernel text-mode fallback
-    // and demo counter tasks while the ring-3 desktop takes over graphics.
-    #[cfg(feature = "compat")]
-    {
-        if !has_zeybros_desktop() && !framebuffer::usable() {
-            scheduler::spawn("shell", shell_task, 0).expect("failed to spawn shell task");
-        }
-        scheduler::spawn("counter-A", counter_task, b'A' as u64)
-            .expect("failed to spawn counter-A");
-        scheduler::spawn("counter-B", counter_task, b'B' as u64)
-            .expect("failed to spawn counter-B");
-    }
-    #[cfg(feature = "minimal")]
-    println!("[ ok ] minimal profile: no in-kernel desktop, apps or shell");
 
     println!(
         "[ ok ] {} tasks spawned, handing off to scheduler",
@@ -219,6 +183,9 @@ pub extern "C" fn kernel_main(multiboot_info_addr: u64) -> ! {
     unsafe { scheduler::start() }
 }
 
+/// Spawn the ring-3 Zeybros ABI self-test when the boot initrd provides
+/// `/bin/zeybros-smoke`. It runs as an ordinary user process (pid
+/// allocated by the process table) and exits when finished.
 /// Spawn the ring-3 Zeybros ABI self-test when the boot initrd provides
 /// `/bin/zeybros-smoke`. It runs as an ordinary user process (pid
 /// allocated by the process table) and exits when finished.
@@ -244,94 +211,10 @@ fn spawn_initrd_program(name: &'static str, path: &str) -> bool {
     }
 }
 
-fn has_zeybros_desktop() -> bool {
-    vfs::stat("/bin/zeybros-desktop").is_some()
-}
-
 /// Launch the ring-3 Zeybros Desktop when the boot initrd provides it.
-/// The desktop owns the screen from here on, so the kernel stops mirroring
-/// its text console into the framebuffer before the scheduler starts.
+/// The desktop owns the display backbuffer and presents frames itself.
 fn spawn_zeybros_desktop() {
-    if !has_zeybros_desktop() {
-        return;
-    }
-    if framebuffer::usable() {
-        framebuffer::set_console_mirror(false);
-    }
     spawn_initrd_program("zeybros-desktop", "/bin/zeybros-desktop");
-}
-
-/// Fallback text-mode shell, used when no usable linear framebuffer was
-/// provided by the bootloader. The graphical desktop normally takes over
-/// the screen instead of this task.
-#[cfg(feature = "compat")]
-extern "C" fn shell_task(_arg: u64) -> ! {
-    println!();
-    println!(
-        "Xdos {} text console (no drawable linear framebuffer)",
-        shell::VERSION
-    );
-    println!("Type `help` for commands.");
-    println!();
-
-    let mut line = alloc::string::String::new();
-    print!("xdos> ");
-    loop {
-        mouse::poll();
-        while let Some(key) = keyboard::pop_key() {
-            match key {
-                keyboard::Key::Char(ch) if (0x20..=0x7e).contains(&ch) => {
-                    line.push(ch as char);
-                    print!("{}", ch as char);
-                }
-                keyboard::Key::Char(b'\n') | keyboard::Key::Enter => {
-                    println!();
-                    let out = shell::execute(&line);
-                    line.clear();
-                    if out.clear {
-                        cpu::without_interrupts(|| {
-                            let mut writer = vga_buffer::WRITER.lock();
-                            writer.clear_screen();
-                        });
-                    }
-                    if let Some(id) = out.launch {
-                        println!(
-                            "[gui] {} needs the graphical desktop (framebuffer not available)",
-                            id.title()
-                        );
-                    }
-                    if !out.text.is_empty() {
-                        print!("{}", out.text);
-                        if !out.text.ends_with('\n') {
-                            println!();
-                        }
-                    }
-                    print!("xdos> ");
-                }
-                keyboard::Key::Backspace => {
-                    if line.pop().is_some() {
-                        print!("\x08");
-                    }
-                }
-                _ => {}
-            }
-        }
-        cpu::hlt();
-    }
-}
-
-/// A demo task proving the scheduler actually interleaves execution.
-/// `arg` is an ASCII byte identifying which instance this is, so two
-/// copies of the same function print distinguishably.
-#[cfg(feature = "compat")]
-extern "C" fn counter_task(arg: u64) -> ! {
-    let label = arg as u8 as char;
-    let mut count: u64 = 0;
-    loop {
-        serial_println!("[task {}] tick {}", label, count);
-        count += 1;
-        pit::sleep_ms(1000);
-    }
 }
 
 /// Exercise each subsystem once so a broken one shows up at boot rather

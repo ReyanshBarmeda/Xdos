@@ -3,6 +3,7 @@ BUILD       := build
 KERNEL      := $(BUILD)/xdos.bin
 ISO         := $(BUILD)/xdos.iso
 SMOKE       := $(BUILD)/zeybros-smoke
+DESKTOP     := $(BUILD)/zeybros-desktop
 INITRD      := $(BUILD)/zeybros.initrd
 RUST_LIB    := target/$(TARGET)/release/libxdos.a
 BOOT_DIR    := kernel/boot
@@ -13,7 +14,7 @@ DISTRO_DIR  := distro
 BUILD_COUNT := $(shell git rev-list --count HEAD 2>/dev/null || echo 0)
 BUILD_HASH  := $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
 
-.PHONY: all kernel iso run run-serial debug clean rustlib smoke
+.PHONY: all kernel iso run run-serial debug clean rustlib userland smoke desktop
 
 all: iso
 
@@ -51,8 +52,17 @@ smoke:
 		-C link-arg=-Tzeybros/smoke/linker.ld
 	cp target/$(TARGET)/release/zeybros-smoke $(SMOKE)
 
-$(INITRD): smoke
-	python3 tools/make-initrd.py $(INITRD) /bin/zeybros-smoke=$(SMOKE)
+desktop:
+	XDOS_BUILD_COUNT=$(BUILD_COUNT) XDOS_BUILD_HASH=$(BUILD_HASH) \
+		cargo rustc -Zjson-target-spec --release -p zeybros-desktop --bin zeybros-desktop -- \
+		-C link-arg=-Tzeybros/desktop/linker.ld
+	cp target/$(TARGET)/release/zeybros-desktop $(DESKTOP)
+
+userland: smoke desktop
+
+$(INITRD): userland
+	python3 tools/make-initrd.py $(INITRD) \
+		/bin/zeybros-smoke=$(SMOKE) /bin/zeybros-desktop=$(DESKTOP)
 
 iso: kernel $(INITRD)
 	mkdir -p $(BUILD)/isofiles/boot/grub

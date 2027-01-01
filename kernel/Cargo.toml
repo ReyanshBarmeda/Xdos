@@ -19,11 +19,4 @@ zeybros-abi = { path = "../zeybros/abi" }
 # this feature, so the fixtures never ship; `build-windows.ps1
 # -TestFixtures` enables them for the QEMU test matrix.
 [features]
-# `compat` (default): ships the temporary in-kernel desktop, apps, shell
-# and command layer while the ring-3 Zeybros Desktop is being brought up.
-# `minimal`: kernel + ring-3 ABI only; no in-kernel desktop, apps or shell.
-# `test-fixtures`: embeds the PE regression fixtures (never for releases).
-default = ["compat"]
-compat = []
-minimal = []
 test-fixtures = []

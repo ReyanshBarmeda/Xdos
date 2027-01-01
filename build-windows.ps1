@@ -27,10 +27,7 @@ param(
     [string]$Zig = "",
     # Embed the regression .exe fixtures in the ramfs. Never use this for
     # a release ISO; it exists so the QEMU test matrix is reproducible.
-    [switch]$TestFixtures,
-    # Build the `minimal` kernel profile: no in-kernel desktop, apps or
-    # shell; boot only the kernel, initrd and ring-3 ABI self-test.
-    [switch]$Minimal
+    [switch]$TestFixtures
 )
 
 $ErrorActionPreference = "Stop"
@@ -96,11 +93,6 @@ function Invoke-KernelBuild {
     # -Zjson-target-spec is required by current nightlies for .json targets.
     $cargoArgs = @("-Zjson-target-spec", "build", "--release", "-p", "xdos")
     $features = @()
-    if ($Minimal) {
-        $cargoArgs += @("--no-default-features")
-        $features += "xdos/minimal"
-        Write-Host "[xdos] minimal profile (no in-kernel desktop, apps or shell)"
-    }
     if ($TestFixtures) {
         $features += "xdos/test-fixtures"
         Write-Host "[xdos] embedding regression fixtures (test build)"
