@@ -35,7 +35,7 @@ const MENU_HEADER_H: i32 = 42;
 const MENU_ROW_H: i32 = 36;
 const GAMES_LABEL_H: i32 = 18;
 const MENU_FOOTER_H: i32 = 22;
-const APPS_COUNT: usize = 4;
+const APPS_COUNT: usize = 5;
 const MENU_ITEMS: usize = AppId::ALL.len();
 const MENU_H: i32 = MENU_HEADER_H
     + APPS_COUNT as i32 * MENU_ROW_H
@@ -206,6 +206,7 @@ fn app_icon(c: &Canvas, id: AppId, x: i32, y: i32, size: i32) {
         return;
     }
     let (bg, glyph): (u32, &str) = match id {
+        AppId::Terminal => (rgb(8, 145, 178), ">_"),
         AppId::Files => (rgb(202, 138, 4), "F"),
         AppId::Notepad => (rgb(37, 99, 235), "N"),
         AppId::Calculator => (rgb(13, 148, 136), "="),
@@ -1026,7 +1027,6 @@ pub fn run() -> ! {
             d.draw(&surface);
             display.present_all();
             d.dirty = false;
-            clock_dirty = false;
         } else if clock_dirty {
             let region = Rect::new(0, 0, fw, PANEL_H);
             let c = Canvas::root(&surface, region);

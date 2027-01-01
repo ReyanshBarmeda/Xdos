@@ -114,7 +114,7 @@ impl App for AboutApp {
         c.text(
             24,
             y,
-            "Apps      Files, Notepad, Calculator, About",
+            "Apps      Terminal, Files, Notepad, Calculator, About",
             ACCENT_SOFT,
             1,
         );

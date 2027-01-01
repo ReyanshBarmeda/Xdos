@@ -17,6 +17,7 @@ pub mod game2048;
 pub mod notepad;
 pub mod pong;
 pub mod snake;
+pub mod terminal;
 pub mod tictactoe;
 
 use alloc::boxed::Box;
@@ -25,6 +26,7 @@ use zeybros_runtime::input::{Key, KeyEvent};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AppId {
+    Terminal,
     Files,
     Notepad,
     Calculator,
@@ -37,7 +39,8 @@ pub enum AppId {
 
 impl AppId {
     /// Order shown in the start menu and on the desktop.
-    pub const ALL: [AppId; 8] = [
+    pub const ALL: [AppId; 9] = [
+        AppId::Terminal,
         AppId::Files,
         AppId::Notepad,
         AppId::Calculator,
@@ -50,10 +53,11 @@ impl AppId {
 
     pub fn title(self) -> &'static str {
         match self {
+            AppId::Terminal => "Terminal",
             AppId::Files => "Files",
             AppId::Notepad => "Notepad",
             AppId::Calculator => "Calculator",
-            AppId::About => "About Zeybros",
+            AppId::About => "About",
             AppId::Snake => "Snake",
             AppId::Pong => "Pong",
             AppId::TicTacToe => "Tic-Tac-Toe",
@@ -63,6 +67,7 @@ impl AppId {
 
     pub fn blurb(self) -> &'static str {
         match self {
+            AppId::Terminal => "Run commands and .exe programs",
             AppId::Files => "Browse the ramfs filesystem",
             AppId::Notepad => "Edit and save notes.txt",
             AppId::Calculator => "Simple desktop calculator",
@@ -89,6 +94,7 @@ impl AppId {
             buf[i] = bytes[i].to_ascii_lowercase();
         }
         match &buf[..n] {
+            b"terminal" | b"term" | b"console" | b"cmd" => Some(AppId::Terminal),
             b"files" | b"file" | b"filesystem" => Some(AppId::Files),
             b"notepad" | b"notes" | b"editor" => Some(AppId::Notepad),
             b"calculator" | b"calc" => Some(AppId::Calculator),
@@ -171,6 +177,7 @@ pub trait App {
 
 pub fn create(id: AppId) -> Box<dyn App> {
     match id {
+        AppId::Terminal => Box::new(terminal::TerminalApp::new()),
         AppId::Files => Box::new(files::FilesApp::new()),
         AppId::Notepad => Box::new(notepad::NotepadApp::new()),
         AppId::Calculator => Box::new(calculator::CalculatorApp::new()),
