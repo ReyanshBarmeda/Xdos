@@ -1167,10 +1167,65 @@ fn sys_win_getstdhandle(which: u64) -> i64 {
     }
 }
 
+/// Write bytes produced by a Win32 console call. When handle 1/2 is bound
+/// to a channel or file (`SYS_SPAWN` with piped stdio), the bytes go to
+/// that handle; with the default console binding they take the serial/VGA
+/// console path.
+fn win_console_write(handle: u64, bytes: &[u8]) -> Result<(), i64> {
+    match current_handle_kind(handle) {
+        Ok(HandleKind::Channel(ep)) => {
+            let mut rest = bytes;
+            while !rest.is_empty() {
+                let n = channel_send_ep(ep, rest, false);
+                if n < 0 {
+                    return Err(n);
+                }
+                if n == 0 {
+                    return Err(-EPIPE);
+                }
+                rest = &rest[n as usize..];
+            }
+            Ok(())
+        }
+        Ok(HandleKind::Serial) => {
+            for &b in bytes {
+                serial::write_byte(b);
+            }
+            Ok(())
+        }
+        Ok(HandleKind::Vga) => {
+            for &b in bytes {
+                print!("{}", b as char);
+            }
+            Ok(())
+        }
+        Ok(HandleKind::File) => {
+            match scheduler::with_current_process(|p| p.write_file_handle(handle, bytes)) {
+                Some(Ok(_)) => Ok(()),
+                Some(Err(e)) => Err(e),
+                None => Err(-EBADF),
+            }
+        }
+        _ => {
+            crate::win32::write_console_bytes(handle, bytes);
+            Ok(())
+        }
+    }
+}
+
+fn win_write_failed(e: i64) {
+    win_set_error(if e == -EPIPE {
+        ERR_BROKEN_PIPE
+    } else {
+        ERR_INVALID_HANDLE
+    });
+}
+
 /// `WriteFile(hFile, lpBuffer, nNumberOfBytesToWrite, lpNumberOfBytesWritten, lpOverlapped)`.
-/// Console handles 1/2 stream to COM1 + the live sink/buffer; handles
-/// created by `CreateFileA/W` write into the VFS. Returns a Win32 BOOL and
-/// stores the byte count through `lpNumberOfBytesWritten`.
+/// Console handles 0/1/2 follow the process handle table (channel, file or
+/// default console); handles created by `CreateFileA/W` write into the VFS.
+/// Returns a Win32 BOOL and stores the byte count through
+/// `lpNumberOfBytesWritten`.
 fn sys_win_writefile(handle: u64, buf_ptr: u64, len: u64, written_ptr: u64, _overlapped: u64) -> i64 {
     if written_ptr != 0 && !user_ok(written_ptr, 4) {
         win_set_error(ERR_INVALID_PARAMETER);
@@ -1185,7 +1240,10 @@ fn sys_win_writefile(handle: u64, buf_ptr: u64, len: u64, written_ptr: u64, _ove
         if count > 0 {
             let buf = unsafe { slice::from_raw_parts(buf_ptr as *const u8, count) };
             for chunk in buf.chunks(16 * 1024) {
-                crate::win32::write_console_bytes(handle, chunk);
+                if let Err(e) = win_console_write(handle, chunk) {
+                    win_write_failed(e);
+                    return 0;
+                }
             }
         }
         if written_ptr != 0 {
@@ -1246,7 +1304,10 @@ fn sys_win_writeconsole_a(
     if count > 0 {
         let buf = unsafe { slice::from_raw_parts(buf_ptr as *const u8, count) };
         for chunk in buf.chunks(16 * 1024) {
-            crate::win32::write_console_bytes(handle, chunk);
+            if let Err(e) = win_console_write(handle, chunk) {
+                win_write_failed(e);
+                return 0;
+            }
         }
     }
     if written_ptr != 0 {
@@ -1289,13 +1350,39 @@ fn sys_win_writeconsole_w(
         }
         let text = String::from_utf16_lossy(&units);
         for chunk in text.as_bytes().chunks(16 * 1024) {
-            crate::win32::write_console_bytes(handle, chunk);
+            if let Err(e) = win_console_write(handle, chunk) {
+                win_write_failed(e);
+                return 0;
+            }
         }
     }
     if written_ptr != 0 {
         store_u32(written_ptr, count as u32);
     }
     1
+}
+
+/// Read bytes for Win32 stdin (handle 0), following a channel or file
+/// binding installed by `SYS_SPAWN`; default console stdin uses the
+/// line-buffered console queue.
+fn win_console_read(buf: &mut [u8]) -> usize {
+    match current_handle_kind(0) {
+        Ok(HandleKind::Channel(ep)) => {
+            let n = channel_recv_ep(ep, buf, false);
+            if n > 0 {
+                n as usize
+            } else {
+                0
+            }
+        }
+        Ok(HandleKind::File) => {
+            match scheduler::with_current_process(|p| p.read_file_handle(0, buf)) {
+                Some(Ok(n)) => n,
+                _ => 0,
+            }
+        }
+        _ => crate::win32::read_console_input(buf),
+    }
 }
 
 /// Shared console-stdin reader for `ReadFile(stdin)` / `ReadConsoleA`.
@@ -1316,7 +1403,7 @@ fn win_read_console(buf_ptr: u64, len: u64, written_ptr: u64) -> i64 {
         return 0;
     }
     let mut tmp = alloc::vec![0u8; count];
-    let n = crate::win32::read_console_input(&mut tmp);
+    let n = win_console_read(&mut tmp);
     if n > 0 {
         unsafe {
             core::ptr::copy_nonoverlapping(tmp.as_ptr(), buf_ptr as *mut u8, n);
@@ -2098,6 +2185,7 @@ fn sys_win_getsystemtime(ptr: u64) -> i64 {
 
 const ERR_INVALID_HANDLE: u32 = 6;
 const ERR_INVALID_PARAMETER: u32 = 87;
+const ERR_BROKEN_PIPE: u32 = 109;
 const ERR_INSUFFICIENT_BUFFER: u32 = 122;
 const ERR_ENVVAR_NOT_FOUND: u32 = 203;
 const WIN_MAX_STRING: usize = 4096;
