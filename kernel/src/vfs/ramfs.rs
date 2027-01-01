@@ -30,24 +30,23 @@ static FIND_EXE: &[u8] = include_bytes!("../../../assets/exe/find.exe");
 static CLOCK_EXE: &[u8] = include_bytes!("../../../assets/exe/clock.exe");
 
 const README: &str = "\
-Welcome to Xdos 0.5.0!
+Welcome to Xdos 0.6.0!
 
 Xdos is the independent x86_64 kernel written from scratch in Rust
-(no_std); Zeybros is the userland OS built on top of it. This release
-adds the per-process native syscall ABI, channels, a shared display
-backbuffer and input events for the upcoming ring-3 Zeybros Desktop,
-plus an initrd of ring-3 programs and a 103-check ABI self-test.
+(no_std); Zeybros is the OS and userland layer in ring 3 on top of it.
+This release moves the desktop out of the kernel: Zeybros Desktop provides
+the compositor, window manager, Terminal, apps and games as ring-3
+programs, while Xdos keeps memory, scheduling, drivers, VFS, the PE32+
+loader and the native syscall ABI.
 
 Things to try in Terminal:
     help              list the built-in commands
-    dir               list this folder
+    ls                list this folder
     cd Documents      enter a folder
-    type readme.txt   print a text file
-    echo hello > out.txt
-    tree              show the folder tree
-    ver               show the Xdos version
+    cat readme.txt    print a text file
+    write out.txt hi  create a text file
+    ver               show the Zeybros and Xdos build
     hello.exe         run a real PE32+ Windows console program
-    apps              list installed apps and games
 
 The filesystem lives in RAM and resets when Xdos restarts.
 ";
@@ -65,9 +64,9 @@ This folder is stored in the in-memory filesystem (ramfs).
 ";
 
 const MOTD: &str = "\
-Xdos 0.5.0
-Welcome to the Xdos desktop.
-Try the new Terminal: help, dir, tree, type readme.txt, hello.exe
+Xdos 0.6.0
+Welcome to the Zeybros Desktop.
+Try the Terminal: help, ls, cat readme.txt, hello.exe
 ";
 
 /// Populate the in-memory filesystem with the default home directory,
