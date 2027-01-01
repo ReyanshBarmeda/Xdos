@@ -2,14 +2,15 @@
 
 | Release | Date | Status | ISO | SHA-256 |
 |---|---|---|---|---|
-| **v0.5.0** | 2026-12-31 | **Current release** | `xdos-v0.5.0.iso` (35,434,496 bytes) | `543fa9c1694228e5857b94bb560de4ccc682d663ae9f3622dfe25df5cc384dca` |
-| v0.4.1 | 2026-12-26 | Previous feature release (superseded by v0.5.0) | `xdos-v0.4.1.iso` (33,751,040 bytes) | `840fe80400785226405626ac080b51bb10d34295f8b0c56920fc239b3ae6c236` |
-| v0.4.0 | 2026-12-25 | Previous feature release (superseded by v0.5.0) | `xdos-v0.4.0.iso` (31,522,816 bytes) | `24babb96b6d0951301ef986b5e5abeae73358325409f26d28530854467c7998e` |
-| v0.3.2 | 2026-12-21 | Previous feature release (superseded by v0.5.0) | `xdos-v0.3.2.iso` (24,745,984 bytes) | `52df53adf0c1c8d7806bd698da456d969e37d2c2dea32aa3494b327e8836ba49` |
-| v0.3.1 | 2026-12-19 | Previous feature release (superseded by v0.5.0) | `xdos-v0.3.1.iso` (21,716,992 bytes) | `e93341b8e6133f8da912f30c9cfa16f60f5a09148393297d522ce36ee854e73b` |
-| v0.3.0 | 2026-12-19 | Previous feature release (superseded by v0.5.0) | `xdos-v0.3.0.iso` (21,716,992 bytes) | `587180d2c0a6dff6a9db5a8ae962236e3d3347b7bc3da18e539de21973279629` |
-| v0.2.1 | 2026-12-19 | Previous fixed patch (superseded by v0.5.0) | `xdos-v0.2.1.iso` (21,284,864 bytes) | `6a3505c6b8628a42f3e3a50e30707fc932e508630551c9b28fbb6c09897dec5a` |
-| v0.2.0 | 2026-12-19 | Previous fixed release (superseded by v0.5.0) | `xdos-v0.2.0.iso` (21,293,056 bytes) | `2fb6d66471f74511d2e38c40899f8cf1cedecd0b28ccbb5ab116fc6b9b327133` |
+| **v0.6.0** | 2027-01-02 | **Current release** | `xdos-v0.6.0.iso` (28,887,040 bytes) | `59328fefd321d60b0093c4f42e5210c0cdedc879753909856f8ac99c4c98fcab` |
+| v0.5.0 | 2026-12-31 | Previous release (superseded by v0.6.0) | `xdos-v0.5.0.iso` (35,434,496 bytes) | `543fa9c1694228e5857b94bb560de4ccc682d663ae9f3622dfe25df5cc384dca` |
+| v0.4.1 | 2026-12-26 | Previous feature release (superseded by v0.6.0) | `xdos-v0.4.1.iso` (33,751,040 bytes) | `840fe80400785226405626ac080b51bb10d34295f8b0c56920fc239b3ae6c236` |
+| v0.4.0 | 2026-12-25 | Previous feature release (superseded by v0.6.0) | `xdos-v0.4.0.iso` (31,522,816 bytes) | `24babb96b6d0951301ef986b5e5abeae73358325409f26d28530854467c7998e` |
+| v0.3.2 | 2026-12-21 | Previous feature release (superseded by v0.6.0) | `xdos-v0.3.2.iso` (24,745,984 bytes) | `52df53adf0c1c8d7806bd698da456d969e37d2c2dea32aa3494b327e8836ba49` |
+| v0.3.1 | 2026-12-19 | Previous feature release (superseded by v0.6.0) | `xdos-v0.3.1.iso` (21,716,992 bytes) | `e93341b8e6133f8da912f30c9cfa16f60f5a09148393297d522ce36ee854e73b` |
+| v0.3.0 | 2026-12-19 | Previous feature release (superseded by v0.6.0) | `xdos-v0.3.0.iso` (21,716,992 bytes) | `587180d2c0a6dff6a9db5a8ae962236e3d3347b7bc3da18e539de21973279629` |
+| v0.2.1 | 2026-12-19 | Previous fixed patch (superseded by v0.6.0) | `xdos-v0.2.1.iso` (21,284,864 bytes) | `6a3505c6b8628a42f3e3a50e30707fc932e508630551c9b28fbb6c09897dec5a` |
+| v0.2.0 | 2026-12-19 | Previous fixed release (superseded by v0.6.0) | `xdos-v0.2.0.iso` (21,293,056 bytes) | `2fb6d66471f74511d2e38c40899f8cf1cedecd0b28ccbb5ab116fc6b9b327133` |
 | v0.1.0 | 2026-12-17 | **FAILED - unbootable in VirtualBox, do not use** | `xdos-v0.1.0.iso` (12,068,864 bytes) | `a618a9815d2ca9426e744fecae23b729bc3e33e53baec81dbbc5153243e4492d` |
 
 GitHub releases: <https://github.com/ReyanshBarmeda/Xdos/releases>
@@ -18,13 +19,287 @@ Release rule: after every patch, cut a new release with its own version,
 release notes, ISO checksum, and explicit problem/fix description.
 
 
-## v0.5.0 - Zeybros Ring-3 ABI, Boot Initrd and ABI Self-Test (current release)
+## v0.6.0 - Zeybros Desktop in Ring 3 (current release)
 
-**Status:** current release. Kernel-foundation release on top of v0.4.1;
-supersedes v0.4.1, v0.4.0, v0.3.2, v0.3.1, v0.3.0, v0.2.1, v0.2.0 and the
-failed v0.1.0. The temporary in-kernel desktop from v0.4.1 is still present
-in the default `compat` profile while the ring-3 Zeybros Desktop port is the
-next milestone.
+**Status:** current release. Userland and desktop release on top of v0.5.0;
+supersedes v0.5.0, v0.4.1, v0.4.0, v0.3.2, v0.3.1, v0.3.0, v0.2.1, v0.2.0
+and the failed v0.1.0. Xdos is now a lean kernel with no in-kernel desktop,
+applications, shell, console or GUI toolkit. Zeybros 0.1.0 supplies the
+ring-3 ABI crate, runtime, graphics toolkit, command interpreter,
+applications, games and compositor.
+
+**Download:** [xdos-v0.6.0.iso](https://github.com/ReyanshBarmeda/Xdos/releases/download/v0.6.0/xdos-v0.6.0.iso)
+(release page: <https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.6.0>)
+
+```
+Size:   28,887,040 bytes
+SHA256: 59328fefd321d60b0093c4f42e5210c0cdedc879753909856f8ac99c4c98fcab
+```
+
+Built from commit `aef5a4c` (build 108) on `main` with
+`rustc 1.102.0-nightly (09a4ad6b6 2026-12-16)` without `-TestFixtures`.
+The `v0.6.0` tag adds only the release documentation and refreshed
+screenshots on top of that commit, so the kernel banner, Terminal and About
+window report `build 108 (aef5a4c)`. The release initrd is 228,118 bytes
+with two files (`/bin/zeybros-smoke` and `/bin/zeybros-desktop`); the kernel
+contains `hello.exe` and none of the eleven regression fixture names.
+`grub-mkrescue` does not produce byte-identical ISOs across runs; the size
+and digest above identify the published asset.
+
+### Problems in v0.5.0 (fixed in this release)
+
+1. **The desktop, apps, shell and GUI toolkit were still linked into the
+   kernel.** v0.5.0 kept them behind the default `compat` profile and only
+   proved a GUI-less boot with `minimal`; the temporary desktop still drew
+   straight to the framebuffer and never used the new shared backbuffer.
+   *Fix:* `kernel/src/gui/`, `kernel/src/apps/`, `kernel/src/cmd/`,
+   `kernel/src/console.rs`, `kernel/src/shell.rs` and `kernel/src/font.rs`
+   are deleted, along with the `compat`/`minimal` Cargo features, the
+   `-Minimal` build switch, the framebuffer console mirror and the boot
+   splash. The kernel's only feature is the dev-only `test-fixtures`.
+   `kernel_main` now spawns just two ring-3 programs from the initrd,
+   `/bin/zeybros-smoke` (pid 2) and `/bin/zeybros-desktop` (pid 3), logs
+   `2 tasks spawned, handing off to scheduler` and never returns to kernel
+   code. The kernel package still links only `zeybros-abi`.
+2. **There was no ring-3 runtime, drawing library, shell, app suite or
+   desktop.** *Fix:* six new `no_std` + `alloc` crates join `zeybros-abi`
+   and `zeybros-smoke` in the workspace:
+   - `zeybros-runtime` - `entry!` start glue with a 16-byte aligned stack,
+     typed syscall wrappers, a heap allocator, filesystem and path helpers,
+     `SYS_CLOCK`-based time helpers, display helpers, keyboard `Key`/`KeyEvent`
+     decoding, and child-process `Command`/`Child`/`Output` over channels;
+   - `zeybros-gfx` - `Canvas` over the mapped backbuffer with clipping,
+     filled and rounded rectangles, lines, circles and the 8x16 bitmap font;
+   - `zeybros-shell` - the ring-3 `Session` command interpreter;
+   - `zeybros-apps` - Terminal, Files, Notepad, Calculator, About, Snake,
+     Pong, Tic-Tac-Toe and 2048;
+   - `zeybros-desktop` - the compositor and window manager;
+   - `zeybros-runtime/src/build.rs` - compile-time build identity.
+   `Makefile` (`desktop`, `userland` targets) and `build-windows.ps1` build
+   `zeybros-desktop` as a stripped ELF, and `tools/make-initrd.py` packs
+   `/bin/zeybros-smoke` and `/bin/zeybros-desktop` into the boot initrd
+   (228,118 bytes, 2 files).
+3. **The native ABI lacked the calls a ring-3 shell and desktop need.**
+   *Fix:* added `SYS_OPEN_FLAGS` (`O_RDONLY`/`O_WRONLY`/`O_RDWR`,
+   `O_CREAT`, `O_TRUNC`, `O_APPEND`), write support for file handles in
+   `SYS_WRITE`, `SYS_STAT` (kind, size, attributes, RTC modification time),
+   `SYS_READDIR` (indexed names, `-ERANGE` on short buffers), `SYS_MKDIR`,
+   `SYS_UNLINK`, `SYS_RMDIR`, `SYS_RENAME`, `SYS_SLEEP` (a blocked task with
+   a timer wait reason) and `SYS_CLOCK` (monotonic PIT uptime and RTC wall
+   clock in one `ClockInfo`). ABI numbers live in `zeybros-abi`, and the
+   `zeybros-smoke` suite grew from **103 to 207 checks** covering every new
+   call, error path and flag combination.
+4. **The 0.5.0 display and input syscalls had no ring-3 consumer.**
+   *Fix:* `zeybros-desktop` maps the shared XRGB8888 backbuffer through
+   `SYS_DISPLAY_MAP` at `0x0000_4000_0000_0000`, polls `SYS_INPUT_READ`
+   non-blocking and sleeps between frames with `SYS_SLEEP`, and presents
+   only damaged regions through `SYS_DISPLAY_PRESENT`. It draws the
+   wallpaper, a 4-column desktop icon grid, a 32-pixel panel with the
+   "Zeybros" start button, taskbar buttons and a `SYS_CLOCK` wall clock, a
+   9-item start menu (Terminal, Files, Notepad, Calculator, About, then a
+   GAMES header with Snake, Pong, Tic-Tac-Toe and 2048), draggable window
+   frames with minimize/maximize/restore/close buttons and double-click
+   title maximize, and the software cursor. One window per app is kept;
+   launching an open app restores and focuses it.
+5. **Key releases were dropped by the keyboard driver and input queue.**
+   The PS/2 handler only queued make codes, so ring-3 apps could not tell
+   key-down from key-up. *Fix:* the keyboard queues release events with a
+   press/release flag, `kernel/src/input.rs` forwards releases as value-0
+   key events, and `zeybros-runtime` decodes scancodes into `KeyEvent`
+   (`key`, modifiers, `released`); apps ignore releases unless they need
+   them. The pointer is also placed at the display centre once the display
+   mode is known.
+6. **Running PE32+ `.exe` programs from ring 3 did not capture their
+   output.** Win32 console calls still went through the old in-kernel
+   console shim, which had no connection to a ring-3 parent's pipes.
+   *Fix:* Win32 console I/O now follows the process handle table. Handles
+   0/1/2 created by `SYS_SPAWN` with `StdioHandles` bind channel, file,
+   serial or VGA endpoints; `win_console_write` sends console output to the
+   bound handle (channel sends return `ERROR_BROKEN_PIPE` on a closed peer)
+   and `win_console_read` receives from a bound channel/file. The kernel's
+   `win32.rs` shim is reduced to exit-status handoff and default-console
+   fallback. In `zeybros-runtime::process`, `Command::spawn` creates three
+   channels, passes one endpoint of each to the child, closes the parent's
+   copies so EOF propagates, and `Child::wait_with_output` closes child
+   stdin and drains stdout/stderr with non-blocking polls while waiting, so
+   chatty children cannot fill a pipe. Typing `hello.exe` in the Terminal
+   now prints `Hello from a PE32+ Windows executable running on Xdos!`
+   inside the Terminal window.
+7. **Build identity was invisible.** *Fix:* kernel `build.rs` and
+   `zeybros/runtime/src/build.rs` embed the real `git rev-list --count HEAD`
+   and `git rev-parse --short=7 HEAD` (or `XDOS_BUILD_COUNT`/
+   `XDOS_BUILD_HASH`, also accepted as `ZEYBROS_*`). The boot banner logs
+   `[xdos] Xdos 0.6.0 - build 108 (aef5a4c)`, Terminal opens with
+   `Zeybros Terminal 0.1.0 (build 108 (aef5a4c))`, `ver` prints
+   `Zeybros 0.1.0 - build 108 (aef5a4c)` plus
+   `Xdos kernel, x86_64, ring-3 userland`, the About app shows
+   `Version 0.1.0 | build 108 (aef5a4c) | x86_64`, and the desktop startup
+   log line ends with the same stamp.
+8. **The 0.5.0 Terminal was an in-kernel cmd.exe clone and could not
+   outlive the kernel GUI.** *Fix (with a deliberate scope change):* the
+   Terminal app is now a ring-3 window backed by `zeybros-shell::Session`.
+   It supports line editing, command history (Up/Down), Ctrl+L/C/U,
+   mouse-wheel and PageUp/PageDown scrollback and programs run as ring-3
+   children. Built-ins are `help`, `ver`/`version`/`about`, `echo`, `pwd`,
+   `cd`, `ls`/`dir`, `cat`/`type`, `mkdir`/`md`, `rmdir`/`rd`,
+   `rm`/`del`/`erase`, `touch`, `mv`/`move`/`rename`/`ren`, `write`, `date`,
+   `time`, `uptime`, `sleep MS`, `clear`/`cls` and `exit`/`quit`; any other
+   word is resolved in the session's cwd or `/bin` (with `.exe` appended
+   when there is no extension) and executed with piped stdio. The old
+   cmd.exe batch language, `%VAR%` expansion, pipelines, redirection,
+   wildcards, `set`, `run`/`start`/`call`, Tab completion and kernel job
+   cancellation are **not** carried over yet; see the limits below.
+9. **Two app layout bugs surfaced in the first ring-3 screenshots.**
+   Files showed the hint `Folder - press Enter or click again to open` even
+   though a single click only selects folders (the second click or Enter is
+   what opens them), and 2048 drew a two-line caption that overlapped its
+   title and score boxes at the default window width. *Fix:* the Files
+   hint reads `Folder - press Enter to open`, and the overlapping 2048
+   caption was removed so the title and SCORE/BEST boxes breathe.
+
+### What is in v0.6.0
+
+- **Layered stack:** Xdos 0.6.0 (`kernel/`, package `xdos`) is the only
+  kernel: memory, interrupts, preemptive scheduling, drivers, VFS, PE32+
+  loader, Win32 thunks, native ABI and ring-3 supervision, with no GUI,
+  apps, shell or console mirror. Zeybros 0.1.0 (`zeybros/`) is the OS and
+  userland layer: `zeybros-abi`, `zeybros-smoke` (207 checks),
+  `zeybros-runtime`, `zeybros-gfx`, `zeybros-shell`, `zeybros-apps` and
+  `zeybros-desktop`.
+- **Native ABI (each call returns a non-negative value or `-errno`):**
+
+  | Area | Calls |
+  |---|---|
+  | Process | `write` (1), `read` (2), `yield` (3), `open` (5), `close` (6), `getpid` (39), `spawn` (56), `exit` (60), `wait` (61), `kill` (62) |
+  | Memory | `mmap` (9), `mprotect` (10), `munmap` (11): anonymous mappings, `PROT_*`, `MAP_SHARED`/`MAP_PRIVATE`/`MAP_FIXED`/`MAP_ANONYMOUS`, up to 128 MiB per call |
+  | IPC | `ipc_send` (24), `ipc_recv` (25), `channel_create` (64), `channel_send` (65), `channel_recv` (66) |
+  | Display and input | `display_info` (`0x200`), `display_map` (`0x201`), `display_present` (`0x202`), `input_read` (`0x203`) |
+  | Clock, files and sleep | `clock` (`0x204`), `open_flags` (`0x205`), `stat` (`0x206`), `readdir` (`0x207`), `mkdir` (`0x208`), `unlink` (`0x209`), `rmdir` (`0x20A`), `rename` (`0x20B`), `sleep` (`0x20C`) |
+  | Win32 thunks | `0x100`-`0x131` (50 `KERNEL32.DLL` APIs) |
+
+- **Boot initrd:** Multiboot2 `module2` `/boot/zeybros.initrd` holds
+  `/bin/zeybros-smoke` and `/bin/zeybros-desktop` (228,118 bytes). Boot logs
+  `initrd: 2 files (222 KiB) mounted`, `zeybros-smoke spawned as pid 2`,
+  `zeybros-desktop spawned as pid 3`, and the self-test prints
+  `[zeybros-smoke] PASS checks=207 passed=207 failed=0`.
+- **Zeybros Desktop 0.1.0:** ring-3 compositor with wallpaper, 4-column
+  icon grid, "Zeybros" start menu with 5 apps and a GAMES section of 4
+  games, taskbar buttons, draggable/minimizable/maximizable/closable
+  windows, RTC clock, software cursor, and the nine apps: Terminal, Files,
+  Notepad, Calculator, About, Snake, Pong, Tic-Tac-Toe and 2048.
+- **Zeybros Terminal 0.1.0:** interactive ring-3 terminal with line
+  editing, history, Ctrl+L/C/U, scrollback and a small command interpreter;
+  runs `hello.exe` and other ELF/PE32+ programs as ring-3 children with
+  piped stdio.
+- **Carried forward from v0.5.0/v0.4.1:** 50 `KERNEL32.DLL` imports, the
+  sparse relocatable PE32+ loader, 64 GiB direct map and frame allocator,
+  preemptible ring-3 processes with FPU state and fault isolation (exit code
+  139), per-process handle tables, 64 KiB channels, `mmap`/`mprotect`/
+  `munmap`, hierarchical ramfs with RTC timestamps, `hello.exe`, and the
+  eleven regression fixtures behind `test-fixtures` for dev builds.
+- **Limits:**
+  - The ring-3 Terminal runs one program at a time and prints its captured
+    stdout/stderr after it exits; child stdin is closed, so interactive
+    stdin-consuming `.exe` programs (such as the `stdin.exe` fixture) cannot
+    be driven from the Terminal yet, and there is no Ctrl+C cancellation of
+    a running child.
+  - The shell is intentionally small: there are no pipes, redirections,
+    wildcards, environment variables, batch scripts, command chaining or Tab
+    completion. `write FILE TEXT` replaces the file with one line.
+  - The desktop hosts one window per app, has no window resizing beyond
+    minimize/maximize/restore, no clipboard or text selection, and no live
+    redraw while a child program is running (the Terminal blocks while its
+    child executes).
+  - `mmap` is anonymous-only; `MAP_SHARED` anonymous mappings use private
+    backing; the kernel heap is fixed at 2 MiB; ramfs is in-memory only
+    (16 MiB) and resets on reboot.
+  - Still not Wine: real Windows applications do not run; only freestanding
+    console PE32+ programs using the 50 `KERNEL32.DLL` APIs are supported.
+
+### v0.6.0 verification matrix
+
+Verified for **v0.6.0** with `rustc 1.102.0-nightly (09a4ad6b6 2026-12-16)`
+from the release tree:
+
+- **Release build (`build-windows.ps1 iso`, no `-TestFixtures`)**: exit 0;
+  `[build] commit aef5a4c, count 108`; initrd is 228,118 bytes (2 files,
+  `/bin/zeybros-smoke` and `/bin/zeybros-desktop`); ISO is 28,887,040 bytes
+  with SHA-256
+  `59328fefd321d60b0093c4f42e5210c0cdedc879753909856f8ac99c4c98fcab`.
+  `build/xdos.bin` contains `Xdos 0.6.0`, `Welcome to Xdos 0.6.0`,
+  `hello.exe`, `zeybros-smoke` and `zeybros-desktop`, and contains no
+  `0.5.0` string and none of the eleven fixture `.exe` names.
+  `distro/grub.cfg` says `Xdos OS 0.6.0  -  Graphical Desktop` and the
+  GRUB theme background was regenerated with `Version 0.6.0` (QEMU
+  screendump of the menu confirms it).
+- **QEMU BIOS (i440FX + VGA VBE), 256M, release ISO**: GRUB boots to the
+  kernel; serial log shows `[xdos] Xdos 0.6.0 - build 108 (aef5a4c)`,
+  `frame allocator: 261628 KiB usable, 4016 KiB in use`, `VFS (ramfs)
+  mounted (7 files, ...)`, `initrd: 2 files (222 KiB) mounted`, `framebuffer
+  1024x768 @ 0xfd000000 pitch 3072 bpp 24`, `display backbuffer 1024x768
+  XRGB8888 (3072 KiB, 768 frames)`, `zeybros-smoke spawned as pid 2`,
+  `zeybros-desktop spawned as pid 3`, `2 tasks spawned, handing off to
+  scheduler`, `zeybros-desktop: display 1024x768 stride 1024 (build 108
+  (aef5a4c))`, the smoke PE child prints its hello line and exits 0, the
+  deliberate smoke `--fault` child logs a ring-3 page fault and the suite
+  continues to `[zeybros-smoke] PASS checks=207 passed=207 failed=0`, then
+  exits 0. No panic or double fault. Screendump shows the Zeybros 0.1.0
+  desktop (`Zeybros 0.1.0` / `Xdos kernel | ring 3` watermark) with nine
+  icons, taskbar and clock.
+- **QEMU BIOS, 2G, release ISO**: `frame allocator: 2096636 KiB usable, 4016
+  KiB in use`, VFS 7 files, initrd 2 files (222 KiB), `1024x768 @
+  0xfd000000 pitch 3072 bpp 24`, both processes spawned, desktop reports its
+  display line, smoke `PASS checks=207 passed=207 failed=0`.
+- **QEMU UEFI (q35 + OVMF), 256M, release ISO**: GOP framebuffer
+  `1024x768 @ 0x80000000 pitch 3072 bpp 24`, `frame allocator: 255756 KiB
+  usable, 4020 KiB in use`, 5 PCI devices, initrd 2 files (222 KiB), both
+  processes spawned, desktop starts (screendump confirms the Zeybros 0.1.0
+  desktop) and smoke `PASS checks=207 passed=207 failed=0`.
+- **Interactive QEMU BIOS run (monitor-driven PS/2 mouse and keyboard on
+  the release ISO):** clicking the Terminal icon opens the Terminal; typing
+  `ver` prints `Zeybros 0.1.0 - build 108 (aef5a4c)` and
+  `Xdos kernel, x86_64, ring-3 userland`; typing `hello.exe` prints `Hello
+  from a PE32+ Windows executable running on Xdos!` inside the Terminal;
+  `ls` lists `Documents` and three files (`hello.exe`, `notes.txt`,
+  `readme.txt`) with `1 dir(s), 3 file(s)`. Clicking the Zeybros start
+  button opens the full 9-item start menu with the GAMES section. Launching
+  About, Files and 2048 works (About reports `Version 0.1.0 | build 108
+  (aef5a4c)` and the 2027-01-01 RTC clock; Files previews `Documents` with
+  the corrected hint; arrow keys change the 2048 board and score). A
+  separate run opened Tic-Tac-Toe from its desktop icon. Screenshots from
+  these runs are in `assets/screenshots/`.
+- **Development fixtures build (`build-windows.ps1 iso -TestFixtures`)**:
+  built and booted during the release cycle; kernel and userland built,
+  initrd 2 files (228,118 bytes), smoke `PASS checks=207 passed=207
+  failed=0`. The fixture `.exe` programs themselves were not re-driven
+  interactively and this dev image is not the published asset.
+- **Not tested for v0.6.0:** VirtualBox, the `Makefile` Linux build path,
+  and interactive runs of Snake, Pong, Notepad or Calculator (their code
+  builds and is included in the desktop, but only Tic-Tac-Toe, 2048, Files,
+  About and Terminal were opened in QEMU).
+
+### Upgrading / running
+
+Boot the ISO in QEMU (or VirtualBox) as before:
+
+```sh
+qemu-system-x86_64 -cdrom xdos-v0.6.0.iso -m 256M
+qemu-system-x86_64 -cdrom xdos-v0.6.0.iso -m 2G
+```
+
+The release image boots straight into the ring-3 Zeybros Desktop; COM1
+carries the kernel boot log, the desktop startup line and the 207-check
+smoke result. Release ISOs must be built without `-TestFixtures`; that
+switch only exists for development images with the eleven regression
+fixtures. The `compat`/`minimal` profiles and `-Minimal` switch from 0.5.0
+no longer exist.
+
+
+## v0.5.0 - Zeybros Ring-3 ABI, Boot Initrd and ABI Self-Test (superseded by v0.6.0)
+
+**Status:** previous release, superseded by v0.6.0. Kernel-foundation release
+on top of v0.4.1; superseded by the ring-3 Zeybros Desktop release. The
+in-kernel desktop described below was removed in v0.6.0.
 
 **Download:** [xdos-v0.5.0.iso](https://github.com/ReyanshBarmeda/Xdos/releases/download/v0.5.0/xdos-v0.5.0.iso)
 (release page: <https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.5.0>)
@@ -252,9 +527,9 @@ on COM1. To build the kernel-only `minimal` profile use
 `-Minimal` and without `-TestFixtures` for publishing.
 
 
-## v0.4.1 - Win32 Console and File APIs for PE32+ Programs (superseded by v0.5.0)
+## v0.4.1 - Win32 Console and File APIs for PE32+ Programs (superseded by v0.6.0)
 
-**Status:** previous feature release, superseded by v0.5.0. Feature release
+**Status:** previous feature release, superseded by v0.6.0. Feature release
 on top of v0.4.0; supersedes v0.4.0, v0.3.2, v0.3.1, v0.3.0, v0.2.1, v0.2.0
 and the failed v0.1.0. v0.5.0 builds on it with the Zeybros kernel/userland
 split, native ABI, initrd and ring-3 self-test.
@@ -703,9 +978,9 @@ release kernel embeds only `hello.exe`. Fixtures are rebuilt with
 `python tools/make-test-exes.py`.
 
 
-## v0.4.0 - Terminal, cmd.exe Shell and In-Memory Filesystem (superseded by v0.5.0)
+## v0.4.0 - Terminal, cmd.exe Shell and In-Memory Filesystem (superseded by v0.6.0)
 
-**Status:** previous feature release, superseded by v0.5.0. Feature release
+**Status:** previous feature release, superseded by v0.6.0. Feature release
 on top of v0.3.2; supersedes v0.3.2, v0.3.1, v0.3.0, v0.2.1, v0.2.0 and the
 failed v0.1.0. v0.4.1 builds on it with real Win32 console, environment,
 file, directory, find, error and clock APIs.
@@ -895,9 +1170,9 @@ published asset.
   `more`, `tree`, `attrib`).
 
 
-## v0.3.2 - Memory, Preemption and PE Loader Patch (superseded by v0.5.0)
+## v0.3.2 - Memory, Preemption and PE Loader Patch (superseded by v0.6.0)
 
-**Status:** previous feature release, superseded by v0.5.0. Feature and
+**Status:** previous feature release, superseded by v0.6.0. Feature and
 stability patch on top of v0.3.1; supersedes v0.3.1, v0.3.0, v0.2.1,
 v0.2.0 and the failed v0.1.0. v0.4.1 builds on it with real Win32 console
 and file APIs for PE32+ programs.
@@ -1180,9 +1455,9 @@ Regression fixtures are rebuilt with `python tools/make-test-exes.py` and
 are embedded only when building with `-TestFixtures`.)
 
 
-## v0.3.1 - Positioning and Branding Patch (previous feature release, superseded by v0.5.0)
+## v0.3.1 - Positioning and Branding Patch (previous feature release, superseded by v0.6.0)
 
-**Status:** previous feature release, superseded by v0.5.0. Positioning and
+**Status:** previous feature release, superseded by v0.6.0. Positioning and
 branding patch on top of v0.3.0; supersedes v0.3.0, v0.2.1, v0.2.0 and the
 failed v0.1.0. Xdos is an independent x86_64 operating system project, not
 a hobby kernel. v0.4.1 builds on it with the Terminal/shell/VFS work and
@@ -1340,9 +1615,9 @@ run hello.exe
 generated `assets/exe/hello.exe` is committed and embedded in the kernel.)
 
 
-## v0.3.0 - PE32+ `.exe` Support (previous feature release, superseded by v0.5.0)
+## v0.3.0 - PE32+ `.exe` Support (previous feature release, superseded by v0.6.0)
 
-**Status:** previous feature release, superseded by v0.5.0. Kept for
+**Status:** previous feature release, superseded by v0.6.0. Kept for
 history; v0.3.1 removed the "hobby kernel"/"hobby OS" framing and refreshed
 0.3.1 branding, v0.3.2 added the 64 GiB direct map, preemptible ring-3
 with fault isolation, address-space teardown and the expanded PE loader,
@@ -1468,9 +1743,9 @@ Built from tag `v0.3.0` on `main` with `rustc 1.102.0-nightly (09a4ad6b6 2026-12
 | VirtualBox | BIOS | **Not run** - VirtualBox was not available in the build/test environment |
 
 
-## v0.2.1 - Rendering Performance Patch (superseded by v0.5.0)
+## v0.2.1 - Rendering Performance Patch (superseded by v0.6.0)
 
-**Status:** previous fixed patch release, superseded by v0.5.0. Kept for
+**Status:** previous fixed patch release, superseded by v0.6.0. Kept for
 history; v0.3.0 added PE `.exe` support, v0.3.1 removed hobby-kernel
 framing, v0.3.2 added the 64 GiB direct map, user-mode preemption and
 fault isolation, teardown and the expanded PE loader, v0.4.0 added the
@@ -1517,9 +1792,9 @@ Built from tag `v0.2.1` on `main` with `rustc 1.102.0-nightly`.
 - VirtualBox: not run (unavailable in the test environment).
 
 
-## v0.2.0 - Graphical Desktop (superseded by v0.5.0)
+## v0.2.0 - Graphical Desktop (superseded by v0.6.0)
 
-**Status:** previous fixed release, superseded by v0.5.0. Kept for history.
+**Status:** previous fixed release, superseded by v0.6.0. Kept for history.
 
 **Download:** [xdos-v0.2.0.iso](https://github.com/ReyanshBarmeda/Xdos/releases/download/v0.2.0/xdos-v0.2.0.iso)
 (release page: <https://github.com/ReyanshBarmeda/Xdos/releases/tag/v0.2.0>)
