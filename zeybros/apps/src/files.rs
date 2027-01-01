@@ -228,7 +228,7 @@ impl App for FilesApp {
             y += 20;
             c.hline(content_x, y - 4, content_w, rgb(30, 41, 59));
             if entry.is_dir {
-                c.text(content_x, y, "Folder — press Enter or click again to open", DIM, 1);
+                c.text(content_x, y, "Folder - press Enter to open", DIM, 1);
             } else {
                 let cols = (content_w / 8).max(8) as usize;
                 let max_rows = ((h - y - 6) / 16).max(1) as usize;

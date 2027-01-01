@@ -254,8 +254,6 @@ impl App for Game2048App {
 
         // Header: title and score boxes.
         c.text(14, 8, "2048", HEADER_TEXT, 3);
-        c.text(122, 14, "Join the numbers to reach", DIM, 1);
-        c.text(122, 32, "the 2048 tile!", DIM, 1);
 
         let boxes = [("SCORE", self.score), ("BEST", self.best)];
         for (i, (label, value)) in boxes.iter().enumerate() {
